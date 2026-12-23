@@ -17,6 +17,7 @@ import trap     # MODULE KÊNH BẪY CHỐNG SPAM/HACK
 
 intents = discord.Intents.default()
 intents.message_content = True
+intents.members = True
 
 # ==========================================
 # KHỞI TẠO KIẾN TRÚC BOT CHUYÊN NGHIỆP (AUTOSHARDED)
