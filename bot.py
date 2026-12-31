@@ -267,7 +267,7 @@ async def slash_help(interaction: discord.Interaction):
     embed.description = "Dưới đây là danh sách các lệnh Slash (/) hiện có của hệ thống. Bạn chỉ cần gõ ký tự `/` và chọn lệnh tương ứng để sử dụng."
     
     embed.add_field(name="🎮 Tìm Trận Cùng Anh Em", value="`/pingvalorant` : Đăng bài tìm đồng đội Valorant", inline=False)
-   embed.add_field(
+    embed.add_field(
         name="🎰 Sòng Bài Blackjack",
         value="`/blackjack` (hoặc `!bj`) : Đấu Blackjack với Nhà Cái\n`/bjsolo` (hoặc `!bjsolo`) : Tạo sảnh rủ solo 1v1, 1v1v1...\n`/daily` : Điểm danh nhận xu hằng ngày\n`/cash` : Xem số dư ví tiền\n`/give` : Chuyển xu cho người khác\n`/top` : Bảng xếp hạng đại gia",
         inline=False
