@@ -269,7 +269,7 @@ async def slash_help(interaction: discord.Interaction):
     embed.add_field(name="🎮 Tìm Trận Cùng Anh Em", value="`/pingvalorant` : Đăng bài tìm đồng đội Valorant", inline=False)
     embed.add_field(
         name="🎰 Sòng Bài Blackjack",
-        value="`/blackjack` (hoặc `!bj`) : Đấu Blackjack với Nhà Cái\n`/bjsolo` (hoặc `!bjsolo`) : Tạo sảnh rủ solo 1v1, 1v1v1...\n`/daily` : Điểm danh nhận xu hằng ngày\n`/cash` : Xem số dư ví tiền\n`/give` : Chuyển xu cho người khác\n`/top` : Bảng xếp hạng đại gia",
+        value="`/blackjack` (hoặc `!bj`) : Đấu Blackjack với Nhà Cái\n`/bjsolo` (hoặc `!bjsolo`, `!bjban`) : Tạo bàn Casino 2-5 người cùng cược theo bài Nhà Cái\n`/daily` : Điểm danh nhận xu hằng ngày\n`/cash` : Xem số dư ví tiền\n`/give` : Chuyển xu cho người khác\n`/top` : Bảng xếp hạng đại gia",
         inline=False
     )
     embed.add_field(name="🎲 Giải Trí & Tiện Ích", value="`/tungxu` : Tung đồng xu nhân phẩm (Sấp/Ngửa)\n`/chon` : Nhờ bot nhắm mắt chọn bừa 1 phương án\n`/chiabang` : Chia đội ngẫu nhiên (Ví dụ: 5v5, 2v2)", inline=False)

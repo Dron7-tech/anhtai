@@ -529,53 +529,91 @@ def render_table_png(
 
 
 # ==========================================
-# BỘ VẼ BÀN SOLO PVP ẢNH TĨNH PNG (1v1, 1v1v1...)
+# BỘ VẼ BÀN BLACKJACK CASINO NHIỀU NGƯỜI VS DEALER (PNG TĨNH)
 # ==========================================
+def _format_hand_text(hand: list, hide_second: bool = False) -> str:
+    suit_sym = {"S": "♠", "H": "♥", "D": "♦", "C": "♣"}
+    parts = []
+    for i, (rank, suit) in enumerate(hand):
+        if hide_second and i == 1:
+            parts.append("🂠 ?")
+        else:
+            parts.append(f"{rank}{suit_sym.get(suit, suit)}")
+    return " ".join(parts)
+
+
 def render_pvp_table_png(
     state_obj,
     scores_map: dict,
     banner_text: str = "",
     banner_color: tuple = (245, 158, 11),
 ) -> discord.File:
-    rows_data = []
+    dealer_tag_map = {
+        "waiting": "DANG UP BAI" if state_obj.dealer_hidden else "MO BAI",
+        "stood": "DA DUNG",
+        "bust": "QUAC",
+        "blackjack": "BLACKJACK",
+    }
+    dealer_states = ["down" if (state_obj.dealer_hidden and i == 1) else "up" for i in range(len(state_obj.dealer_hand))]
+    dealer_row = {
+        "kind": "dealer",
+        "name": "NHA CAI (DEALER)",
+        "tag": dealer_tag_map.get(state_obj.dealer_status, state_obj.dealer_status.upper()),
+        "active": False,
+        "outcome": "bust" if state_obj.dealer_status == "bust" else ("dealer_bj" if state_obj.dealer_status == "blackjack" else "dealer"),
+        "hand": state_obj.dealer_hand,
+        "states": dealer_states,
+        "score_str": state_obj.get_dealer_score_str(),
+    }
+
+    player_rows = []
+    tag_map = {
+        "waiting": "CHO LUOT",
+        "playing": "DANG DANH",
+        "stood": "DA DAN BAI",
+        "bust": "QUAC",
+        "blackjack": "BLACKJACK",
+    }
     for idx, p in enumerate(state_obj.players):
         uid = p.id
         hand = state_obj.hands[uid]
-        is_revealed = state_obj.revealed[uid]
-        states = ["up" if (c_i == 0 or is_revealed) else "down" for c_i in range(len(hand))]
-
         st = state_obj.statuses[uid]
-        tag_map = {
-            "waiting": "CHỜ LƯỢT",
-            "playing": "ĐANG ĐÁNH",
-            "stood": "ĐÃ DẰN BÀI",
-            "bust": "QUẮC",
-            "blackjack": "BLACKJACK",
-        }
-        tag_text = tag_map.get(st, st.upper())
-        if state_obj.finished and uid in state_obj.winner_ids:
-            tag_text = "CHIẾN THẮNG"
+        outcome = state_obj.outcomes.get(uid, {}).get("result")
 
-        rows_data.append({
+        if state_obj.finished and outcome == "win":
+            tag_text = f"THANG (+{state_obj.bet:,} XU)"
+        elif state_obj.finished and outcome == "push":
+            tag_text = "HOA (HOAN CUOC)"
+        elif state_obj.finished and outcome == "lose":
+            tag_text = f"QUAC • -{state_obj.bet:,} XU" if st == "bust" else f"THUA (-{state_obj.bet:,} XU)"
+        else:
+            tag_text = tag_map.get(st, st.upper())
+
+        player_rows.append({
+            "kind": "player",
             "name": p.display_name,
             "tag": tag_text,
             "active": (not state_obj.finished and idx == state_obj.turn_idx),
-            "won": (state_obj.finished and uid in state_obj.winner_ids),
-            "busted": (st == "bust"),
+            "outcome": outcome if state_obj.finished else ("bust" if st == "bust" else ("blackjack" if st == "blackjack" else None)),
             "hand": hand,
-            "states": states,
+            "states": ["up"] * len(hand),
             "score_str": scores_map[uid],
         })
 
-    n_players = len(rows_data)
+    rows_data = [dealer_row] + player_rows
+    n_players = len(player_rows)
+    total_rows = len(rows_data)
     max_cards = max(max(len(r["hand"]) for r in rows_data), 2)
 
-    if n_players <= 3:
-        card_w, card_h = 114, 162
-        row_h = 216
+    if total_rows <= 3:
+        card_w, card_h = 118, 168
+        row_h = 222
+    elif total_rows <= 4:
+        card_w, card_h = 104, 148
+        row_h = 198
     else:
-        card_w, card_h = 94, 134
-        row_h = 182
+        card_w, card_h = 90, 128
+        row_h = 174
 
     gap = 14
     if max_cards >= 6:
@@ -584,18 +622,18 @@ def render_pvp_table_png(
         card_h = int(card_h * fit)
         gap = max(8, int(gap * fit))
 
-    canvas_w = max(820, 96 + max_cards * card_w + (max_cards - 1) * gap)
+    canvas_w = max(840, 96 + max_cards * card_w + (max_cards - 1) * gap)
     top_bar_h = 56
+    divider_gap = 16
     bot_bar_h = 58 if banner_text else 14
-    canvas_h = top_bar_h + n_players * row_h + bot_bar_h
+    canvas_h = top_bar_h + total_rows * row_h + divider_gap + bot_bar_h
 
     img = Image.new("RGBA", (canvas_w, canvas_h), (11, 34, 24, 255))
     draw = ImageDraw.Draw(img)
     draw.rounded_rectangle([10, 10, canvas_w - 11, canvas_h - 11], radius=20, fill=(16, 48, 34, 255), outline=(45, 106, 79, 255), width=3)
 
     title_font = get_font(21)
-    mode_label = "v".join(["1"] * n_players)
-    header_txt = f"⚔️ BLACKJACK SOLO ({mode_label})  •  TỔNG HŨ: {state_obj.pot:,} XU"
+    header_txt = f"BLACKJACK CASINO ({n_players} NGUOI VS DEALER)  •  CUOC: {state_obj.bet:,} XU/NGUOI"
     hb = draw.textbbox((0, 0), header_txt, font=title_font)
     hw = hb[2] - hb[0]
     draw.text(((canvas_w - hw) / 2, 18), header_txt, fill=(251, 191, 36, 255), font=title_font)
@@ -604,35 +642,55 @@ def render_pvp_table_png(
     badge_font = get_font(19)
 
     for idx, r in enumerate(rows_data):
-        ry1 = top_bar_h + idx * row_h
+        ry1 = top_bar_h + idx * row_h + (divider_gap if idx > 0 else 0)
         ry2 = ry1 + row_h - 8
 
-        if r.get("won"):
-            box_fill = (20, 83, 45, 220)
-            box_outline = (34, 197, 94, 255)
-            bw = 3
+        if idx == 1:
+            div_y = top_bar_h + row_h + 4
+            draw.line([(32, div_y), (canvas_w - 32, div_y)], fill=(245, 158, 11, 150), width=2)
+
+        outcome = r.get("outcome")
+        if r["kind"] == "dealer":
+            if outcome == "bust":
+                box_fill, box_outline, bw = (69, 20, 26, 210), (239, 68, 68, 220), 2
+            elif outcome == "dealer_bj":
+                box_fill, box_outline, bw = (76, 29, 36, 225), (251, 191, 36, 240), 3
+            else:
+                box_fill, box_outline, bw = (15, 32, 42, 225), (245, 158, 11, 200), 2
+        elif outcome == "win":
+            box_fill, box_outline, bw = (20, 83, 45, 225), (34, 197, 94, 255), 3
+        elif outcome == "push":
+            box_fill, box_outline, bw = (51, 65, 85, 210), (148, 163, 184, 230), 2
+        elif outcome in ("lose", "bust"):
+            box_fill, box_outline, bw = (69, 20, 26, 195), (239, 68, 68, 190), 2
         elif r.get("active"):
-            box_fill = (30, 58, 47, 235)
-            box_outline = (251, 191, 36, 255)
-            bw = 3
-        elif r.get("busted"):
-            box_fill = (69, 20, 26, 190)
-            box_outline = (239, 68, 68, 180)
-            bw = 2
+            box_fill, box_outline, bw = (30, 58, 47, 235), (251, 191, 36, 255), 3
+        elif outcome == "blackjack":
+            box_fill, box_outline, bw = (20, 68, 42, 220), (250, 204, 21, 240), 2
         else:
-            box_fill = (13, 40, 28, 210)
-            box_outline = (45, 106, 79, 200)
-            bw = 2
+            box_fill, box_outline, bw = (13, 40, 28, 210), (45, 106, 79, 200), 2
 
         draw.rounded_rectangle([24, ry1, canvas_w - 24, ry2], radius=14, fill=box_fill, outline=box_outline, width=bw)
 
-        prefix = "▶ " if r.get("active") else ("🏆 " if r.get("won") else "• ")
-        safe_name = r["name"][:20].upper()
-        left_label = f"{prefix}{safe_name}  [{r['tag']}]"
-        name_color = (253, 224, 71, 255) if r.get("active") else ((134, 239, 172, 255) if r.get("won") else (226, 232, 240, 255))
+        if r["kind"] == "dealer":
+            left_label = f"{r['name']}  [{r['tag']}]"
+            name_color = (251, 191, 36, 255)
+        else:
+            prefix = "▶ " if r.get("active") else ("★ " if outcome == "win" else "• ")
+            safe_name = r["name"][:20].upper()
+            left_label = f"{prefix}{safe_name}  [{r['tag']}]"
+            if r.get("active"):
+                name_color = (253, 224, 71, 255)
+            elif outcome == "win":
+                name_color = (134, 239, 172, 255)
+            elif outcome == "lose" or outcome == "bust":
+                name_color = (252, 165, 165, 255)
+            else:
+                name_color = (226, 232, 240, 255)
+
         draw.text((38, ry1 + 10), left_label, fill=name_color, font=name_font)
 
-        score_label = f"ĐIỂM: {r['score_str']}"
+        score_label = f"DIEM: {r['score_str']}"
         sb = draw.textbbox((0, 0), score_label, font=badge_font)
         sw, sh = sb[2] - sb[0], sb[3] - sb[1]
         bx2 = canvas_w - 38
@@ -653,7 +711,7 @@ def render_pvp_table_png(
             draw_card_slot(img, card, state, slot_cx, cards_y, card_w, card_h)
 
     if banner_text:
-        b_font = get_font(21)
+        b_font = get_font(20)
         bb = draw.textbbox((0, 0), banner_text, font=b_font)
         bw, bh = bb[2] - bb[0], bb[3] - bb[1]
         by1 = canvas_h - 48
@@ -664,7 +722,7 @@ def render_pvp_table_png(
     png_buf = io.BytesIO()
     img.convert("RGB").save(png_buf, format="PNG")
     png_buf.seek(0)
-    return discord.File(png_buf, filename=_next_image_filename("bjpvp"))
+    return discord.File(png_buf, filename=_next_image_filename("bjcasino"))
 
 
 # ==========================================
@@ -949,38 +1007,46 @@ class BlackjackView(discord.ui.View):
 
 
 # ==========================================
-# CHẾ ĐỘ 2: SOLO PVP (1v1, 1v1v1, 1v1v1v1...)
+# CHẾ ĐỘ 2: BÀN CASINO NHIỀU NGƯỜI CƯỢC THEO DEALER (2-5 NGƯỜI)
 # ==========================================
 class PvPGameState:
     def __init__(self, bot, players: list, bet: int, channel_id: int):
         self.bot = bot
         self.players = players
         self.bet = bet
-        self.pot = bet * len(players)
         self.channel_id = channel_id
         self.lock = asyncio.Lock()
         self.finished = False
         self.message = None
         self.active_view = None
         self.turn_idx = 0
-        self.winner_ids = set()
+        self.outcomes = {}
 
-        num_decks = 2 if len(players) >= 4 else 1
-        self.deck = tao_bo_bai(num_decks=num_decks)
-        self.hands = {p.id: [self.deck.pop(), self.deck.pop()] for p in players}
+        self.num_decks = 2 if len(players) >= 3 else 1
+        self.deck = tao_bo_bai(num_decks=self.num_decks)
+        self.dealer_hand = [self._draw_card(), self._draw_card()]
+        self.dealer_hidden = True
+        self.dealer_status = "waiting"
+        self.hands = {p.id: [self._draw_card(), self._draw_card()] for p in players}
         self.statuses = {p.id: "waiting" for p in players}
-        self.revealed = {p.id: False for p in players}
+
+    def _draw_card(self):
+        if not self.deck:
+            self.deck = tao_bo_bai(num_decks=self.num_decks)
+        return self.deck.pop()
+
+    def get_dealer_score_str(self):
+        if self.dealer_hidden:
+            v1, s1 = tinh_diem([self.dealer_hand[0]])
+            return f"{format_score(v1, s1)} + ?"
+        d_tot, d_soft = tinh_diem(self.dealer_hand)
+        return format_score(d_tot, d_soft)
 
     def get_scores_snapshot(self):
         snap = {}
         for p in self.players:
-            uid = p.id
-            if self.revealed[uid]:
-                tot, soft = tinh_diem(self.hands[uid])
-                snap[uid] = format_score(tot, soft)
-            else:
-                v1, s1 = tinh_diem([self.hands[uid][0]])
-                snap[uid] = f"{format_score(v1, s1)} + ?"
+            tot, soft = tinh_diem(self.hands[p.id])
+            snap[p.id] = format_score(tot, soft)
         return snap
 
     def _replace_active_view(self, new_view):
@@ -997,10 +1063,17 @@ class PvPGameState:
             user_active_views.pop(p.id, None)
 
     def build_embed(self, status_text: str, color: discord.Color, image_filename: str = None):
-        mode_str = "v".join(["1"] * len(self.players))
+        n = len(self.players)
+        if not PIL_AVAILABLE:
+            lines = [f"🤖 **Nhà Cái:** `{_format_hand_text(self.dealer_hand, hide_second=self.dealer_hidden)}` (**{self.get_dealer_score_str()}**)"]
+            for p in self.players:
+                tot, soft = tinh_diem(self.hands[p.id])
+                lines.append(f"• {p.display_name}: `{_format_hand_text(self.hands[p.id])}` (**{format_score(tot, soft)}**)")
+            status_text = f"{status_text}\n\n" + "\n".join(lines)
+
         embed = discord.Embed(description=status_text, color=color)
         embed.set_author(
-            name=f"⚔️ Blackjack Solo ({mode_str}) • Tổng Hũ: {self.pot:,} 🪙",
+            name=f"🎰 Blackjack Casino ({n} người vs Nhà Cái) • Cược: {self.bet:,} 🪙/người",
             icon_url=self.players[0].display_avatar.url
         )
         if image_filename:
@@ -1010,125 +1083,159 @@ class PvPGameState:
             cur_p = self.players[self.turn_idx]
             embed.set_footer(text=f"Lượt của {cur_p.display_name} • Bấm nút hoặc gõ hit / stand (Cooldown {int(GAME_TIMEOUT_SEC)}s)")
         else:
-            embed.set_footer(text=f"Ván đấu {mode_str} đã kết thúc • Mức cược: {self.bet:,} 🪙/người")
+            embed.set_footer(text=f"Ván đấu {n} người vs Nhà Cái đã kết thúc • Mỗi người thắng/thua độc lập theo Dealer")
         return embed
 
+    def _build_turn_message(self, status: str):
+        scores = self.get_scores_snapshot()
+        png_file, fname = None, None
+        if PIL_AVAILABLE:
+            png_file = render_pvp_table_png(state_obj=self, scores_map=scores)
+            fname = png_file.filename
+        view = self._replace_active_view(BlackjackPvPTurnView(self))
+        return self.build_embed(status, discord.Color.gold(), fname), png_file, view
+
     def start_match(self):
+        d_tot, _ = tinh_diem(self.dealer_hand)
+        if d_tot == 21:
+            for p in self.players:
+                if tinh_diem(self.hands[p.id])[0] == 21:
+                    self.statuses[p.id] = "blackjack"
+            return self._finalize_match(dealer_natural_bj=True)
+
+        bj_mentions = []
         while self.turn_idx < len(self.players):
             cur_p = self.players[self.turn_idx]
-            self.revealed[cur_p.id] = True
             tot, _ = tinh_diem(self.hands[cur_p.id])
             if tot == 21:
                 self.statuses[cur_p.id] = "blackjack"
+                bj_mentions.append(cur_p.mention)
                 self.turn_idx += 1
             else:
                 self.statuses[cur_p.id] = "playing"
                 break
 
         if self.turn_idx >= len(self.players):
-            return self._finalize_match()
+            return self._finalize_match(dealer_natural_bj=False)
 
-        final_scores = self.get_scores_snapshot()
         cur_p = self.players[self.turn_idx]
-        status = f"🎯 Đến lượt {cur_p.mention} ra quyết định! Chọn **Rút bài (Hit)** hoặc **Dằn bài (Stand)**."
+        prefix = f"🎉 {', '.join(bj_mentions)} có **BLACKJACK**! " if bj_mentions else ""
+        status = f"{prefix}🎯 Đến lượt {cur_p.mention} đấu với Nhà Cái (**{self.get_dealer_score_str()}**)! Chọn **Rút bài (Hit)** hoặc **Dằn bài (Stand)**."
+        return self._build_turn_message(status)
 
-        png_file, fname = None, None
-        if PIL_AVAILABLE:
-            png_file = render_pvp_table_png(
-                state_obj=self,
-                scores_map=final_scores,
-            )
-            fname = png_file.filename
-
-        view = self._replace_active_view(BlackjackPvPTurnView(self))
-        return self.build_embed(status, discord.Color.gold(), fname), png_file, view
-
-    def _advance_to_next_player(self):
+    def _advance_to_next_player(self, note: str = ""):
         self.turn_idx += 1
+        bj_mentions = []
         while self.turn_idx < len(self.players):
             nxt_p = self.players[self.turn_idx]
-            self.revealed[nxt_p.id] = True
             tot, _ = tinh_diem(self.hands[nxt_p.id])
             if tot == 21:
                 self.statuses[nxt_p.id] = "blackjack"
+                bj_mentions.append(nxt_p.mention)
                 self.turn_idx += 1
             else:
                 self.statuses[nxt_p.id] = "playing"
                 break
 
         if self.turn_idx >= len(self.players):
-            return self._finalize_match()
+            return self._finalize_match(dealer_natural_bj=False)
 
-        final_scores = self.get_scores_snapshot()
         nxt_p = self.players[self.turn_idx]
-        status = f"🎯 Lượt kế tiếp: {nxt_p.mention}! Chọn **Rút bài (Hit)** hoặc **Dằn bài (Stand)**."
+        parts = []
+        if note:
+            parts.append(note)
+        if bj_mentions:
+            parts.append(f"🎉 {', '.join(bj_mentions)} có **BLACKJACK**!")
+        parts.append(f"🎯 Lượt kế tiếp: {nxt_p.mention}! Chọn **Rút bài (Hit)** hoặc **Dằn bài (Stand)**.")
+        return self._build_turn_message(" ".join(parts))
 
-        png_file, fname = None, None
-        if PIL_AVAILABLE:
-            png_file = render_pvp_table_png(
-                state_obj=self,
-                scores_map=final_scores,
-            )
-            fname = png_file.filename
-
-        view = self._replace_active_view(BlackjackPvPTurnView(self))
-        return self.build_embed(status, discord.Color.gold(), fname), png_file, view
-
-    def _finalize_match(self):
+    def _finalize_match(self, dealer_natural_bj: bool = False):
         self.cleanup()
+        self.dealer_hidden = False
+
+        d_tot, d_soft = tinh_diem(self.dealer_hand)
+        has_standing_player = any(self.statuses[p.id] == "stood" for p in self.players)
+        if not dealer_natural_bj and has_standing_player:
+            while d_tot < 17:
+                self.dealer_hand.append(self._draw_card())
+                d_tot, d_soft = tinh_diem(self.dealer_hand)
+
+        if dealer_natural_bj:
+            self.dealer_status = "blackjack"
+            dealer_header = "💀 **NHÀ CÁI CÓ BLACKJACK (21)!** Mở bài toàn bàn."
+        elif d_tot > 21:
+            self.dealer_status = "bust"
+            dealer_header = f"🎉 **NHÀ CÁI QUẮC ({d_tot} điểm)!** So bài từng người chơi."
+        else:
+            self.dealer_status = "stood"
+            dealer_header = f"🏁 **KẾT THÚC VÁN ĐẤU!** Nhà Cái đạt **{format_score(d_tot, d_soft)} điểm**."
+
+        wins = pushes = losses = 0
+        summary_lines = []
         for p in self.players:
-            self.revealed[p.id] = True
+            uid = p.id
+            p_tot, _ = tinh_diem(self.hands[uid])
+            st = self.statuses[uid]
+
+            if st == "bust":
+                result = "lose"
+                update_balance(uid, 0, loss_delta=1)
+                losses += 1
+                summary_lines.append(f"💥 {p.mention} — **THUA** *(Quắc `{p_tot}`)* → mất **{self.bet:,} 🪙**")
+            elif dealer_natural_bj:
+                if st == "blackjack":
+                    result = "push"
+                    update_balance(uid, self.bet)
+                    pushes += 1
+                    summary_lines.append(f"🤝 {p.mention} — **HÒA** *(Cùng Blackjack 21)* → hoàn **{self.bet:,} 🪙**")
+                else:
+                    result = "lose"
+                    update_balance(uid, 0, loss_delta=1)
+                    losses += 1
+                    summary_lines.append(f"💀 {p.mention} — **THUA** *(`{p_tot}` vs Blackjack)* → mất **{self.bet:,} 🪙**")
+            elif st == "blackjack":
+                result = "win"
+                payout = self.bet * 2
+                update_balance(uid, payout, win_delta=1)
+                wins += 1
+                summary_lines.append(f"🎉 {p.mention} — **BLACKJACK THẮNG** *(`21` vs `{d_tot}`)* → nhận **{payout:,} 🪙** (`+{self.bet:,}`)")
+            elif d_tot > 21:
+                result = "win"
+                payout = self.bet * 2
+                update_balance(uid, payout, win_delta=1)
+                wins += 1
+                summary_lines.append(f"🏆 {p.mention} — **THẮNG** *(`{p_tot}` vs Nhà Cái quắc `{d_tot}`)* → nhận **{payout:,} 🪙** (`+{self.bet:,}`)")
+            elif p_tot > d_tot:
+                result = "win"
+                payout = self.bet * 2
+                update_balance(uid, payout, win_delta=1)
+                wins += 1
+                summary_lines.append(f"🏆 {p.mention} — **THẮNG** *(`{p_tot}` vs `{d_tot}`)* → nhận **{payout:,} 🪙** (`+{self.bet:,}`)")
+            elif p_tot < d_tot:
+                result = "lose"
+                update_balance(uid, 0, loss_delta=1)
+                losses += 1
+                summary_lines.append(f"💀 {p.mention} — **THUA** *(`{p_tot}` vs `{d_tot}`)* → mất **{self.bet:,} 🪙**")
+            else:
+                result = "push"
+                update_balance(uid, self.bet)
+                pushes += 1
+                summary_lines.append(f"🤝 {p.mention} — **HÒA** *(`{p_tot}` vs `{d_tot}`)* → hoàn **{self.bet:,} 🪙**")
+
+            self.outcomes[uid] = {"result": result}
+
+        if wins > losses:
+            color, b_col = discord.Color.green(), (34, 197, 94)
+        elif losses > wins:
+            color, b_col = discord.Color.red(), (239, 68, 68)
+        else:
+            color, b_col = discord.Color.light_grey(), (148, 163, 184)
+
+        d_label = "BLACKJACK 21" if dealer_natural_bj else (f"QUAC {d_tot}" if d_tot > 21 else f"{format_score(d_tot, d_soft)} DIEM")
+        banner = f"NHA CAI: {d_label}  |  THANG: {wins} • HOA: {pushes} • THUA: {losses}"
+        status = dealer_header + "\n" + "\n".join(summary_lines)
 
         final_scores = self.get_scores_snapshot()
-
-        valid_contenders = []
-        for p in self.players:
-            hand = self.hands[p.id]
-            tot, _ = tinh_diem(hand)
-            if tot <= 21:
-                is_nat_bj = (tot == 21 and len(hand) == 2)
-                valid_contenders.append((p, (1 if is_nat_bj else 0, tot), tot, is_nat_bj))
-
-        if not valid_contenders:
-            for p in self.players:
-                update_balance(p.id, self.bet)
-            status = f"💥 **CẢ BÀN CÙNG QUẮC!** Hòa tiền, hoàn lại **{self.bet:,} 🪙** cho mỗi người chơi."
-            color = discord.Color.light_grey()
-            banner, b_col = "CA BAN CUNG QUAC! HOAN TIEN CUOC", (148, 163, 184)
-        else:
-            best_rank = max(item[1] for item in valid_contenders)
-            winners = [item for item in valid_contenders if item[1] == best_rank]
-            self.winner_ids = {w[0].id for w in winners}
-
-            if len(winners) == 1:
-                win_player, _, win_tot, is_nat = winners[0]
-                update_balance(win_player.id, self.pot, win_delta=1)
-                for p in self.players:
-                    if p.id != win_player.id:
-                        update_balance(p.id, 0, loss_delta=1)
-
-                title_tag = "BLACKJACK 21" if is_nat else f"{win_tot} điểm"
-                status = f"🏆 **{win_player.mention} CHIẾN THẮNG ({title_tag})!** Ẵm trọn tổng hũ **{self.pot:,} 🪙**!"
-                color = discord.Color.green()
-                banner = f"{win_player.display_name.upper()} THANG +{self.pot:,} XU!"
-                b_col = (34, 197, 94)
-            else:
-                share = self.pot // len(winners)
-                remainder = self.pot % len(winners)
-                for idx_w, w in enumerate(winners):
-                    gain = share + (remainder if idx_w == 0 else 0)
-                    update_balance(w[0].id, gain, win_delta=1)
-                for p in self.players:
-                    if p.id not in self.winner_ids:
-                        update_balance(p.id, 0, loss_delta=1)
-
-                mentions = ", ".join([w[0].mention for w in winners])
-                win_tot = winners[0][2]
-                status = f"🤝 **HÒA ĐIỂM CAO NHẤT ({win_tot} điểm)!** {mentions} chia nhau **{self.pot:,} 🪙** (**{share:,} 🪙**/người)."
-                color = discord.Color.gold()
-                banner = f"HOA DIEM ({win_tot})! CHIA HU {share:,} XU/NGUOI"
-                b_col = (245, 158, 11)
-
         png_file, fname = None, None
         if PIL_AVAILABLE:
             png_file = render_pvp_table_png(
@@ -1145,38 +1252,29 @@ class PvPGameState:
         if self.finished or self.players[self.turn_idx].id != user_id:
             return None, None, None
 
-        self.hands[user_id].append(self.deck.pop())
+        cur_p = self.players[self.turn_idx]
+        self.hands[user_id].append(self._draw_card())
         tot, soft = tinh_diem(self.hands[user_id])
 
         if tot > 21:
             self.statuses[user_id] = "bust"
-            return self._advance_to_next_player()
+            return self._advance_to_next_player(note=f"💥 {cur_p.mention} bị **QUẮC (`{tot}` điểm)**!")
 
         if tot == 21:
             self.statuses[user_id] = "stood"
-            return self._advance_to_next_player()
+            return self._advance_to_next_player(note=f"✨ {cur_p.mention} đạt **21 điểm** và tự động dằn bài!")
 
-        final_scores = self.get_scores_snapshot()
-        cur_p = self.players[self.turn_idx]
         status = f"🎴 {cur_p.mention} vừa rút thêm 1 lá (`{format_score(tot, soft)}` điểm). Tiếp tục **Rút bài** hoặc **Dằn bài**."
-
-        png_file, fname = None, None
-        if PIL_AVAILABLE:
-            png_file = render_pvp_table_png(
-                state_obj=self,
-                scores_map=final_scores,
-            )
-            fname = png_file.filename
-
-        view = self._replace_active_view(BlackjackPvPTurnView(self))
-        return self.build_embed(status, discord.Color.gold(), fname), png_file, view
+        return self._build_turn_message(status)
 
     def _player_stand_locked(self, user_id: int):
         if self.finished or self.players[self.turn_idx].id != user_id:
             return None, None, None
 
+        cur_p = self.players[self.turn_idx]
+        tot, soft = tinh_diem(self.hands[user_id])
         self.statuses[user_id] = "stood"
-        return self._advance_to_next_player()
+        return self._advance_to_next_player(note=f"🛑 {cur_p.mention} dằn bài ở `{format_score(tot, soft)}` điểm.")
 
     async def player_hit(self, user_id: int):
         async with self.lock:
@@ -1297,23 +1395,21 @@ class BlackjackPvPLobbyView(discord.ui.View):
 
     def build_lobby_embed(self):
         n = len(self.players)
-        mode_preview = "v".join(["1"] * max(2, n))
-        pot = self.bet * n
         ds = "\n".join([
-            f"• {p.mention} {'👑 *(Chủ phòng)*' if p.id == self.host.id else '✅'}"
+            f"• {p.mention} {'👑 *(Chủ bàn)*' if p.id == self.host.id else '✅'}"
             for p in self.players
         ])
         embed = discord.Embed(
-            title=f"⚔️ SẢNH BLACKJACK SOLO ({mode_preview}) ⚔️",
+            title="🎰 SẢNH BLACKJACK CASINO (CÙNG ĐẤU NHÀ CÁI) 🎰",
             description=(
                 f"💰 **Mức cược mỗi người:** `{self.bet:,} 🪙`\n"
-                f"🏆 **Tổng hũ hiện tại:** `{pot:,} 🪙`\n\n"
-                f"👥 **Người chơi đã vào bàn ({n}/{self.max_players}):**\n{ds}\n\n"
-                f"*(Bấm **Tham Gia** để vào kèo 1v1, 1v1v1... tối đa {self.max_players} người)*"
+                f"🤖 **Thể thức:** Mỗi người chơi **cược riêng theo bài Nhà Cái (Dealer)** như ngoài casino\n\n"
+                f"👥 **Người chơi đã ngồi vào bàn ({n}/{self.max_players}):**\n{ds}\n\n"
+                f"*(Bấm **Tham Gia Cược** để ngồi vào bàn, tối đa {self.max_players} người)*"
             ),
             color=discord.Color.blurple()
         )
-        embed.set_footer(text=f"Chủ phòng bấm Bắt Đầu khi có từ 2 người trở lên • Cooldown sảnh {int(GAME_TIMEOUT_SEC)}s")
+        embed.set_footer(text=f"Chủ bàn bấm Bắt Đầu khi có từ 2 người trở lên • Cooldown sảnh {int(GAME_TIMEOUT_SEC)}s")
         return embed
 
     @discord.ui.button(label="✋ Tham Gia Cược", style=discord.ButtonStyle.primary)
@@ -1363,14 +1459,13 @@ class BlackjackPvPLobbyView(discord.ui.View):
                 return
 
             if len(self.players) < 2:
-                await interaction.response.send_message("❌ Cần ít nhất **2 người** để bắt đầu Solo!", ephemeral=True, delete_after=3.0)
+                await interaction.response.send_message("❌ Cần ít nhất **2 người** để mở bàn Casino!", ephemeral=True, delete_after=3.0)
                 return
 
             self.started_or_closed = True
             self.stop()
             await interaction.response.defer()
 
-            random.shuffle(self.players)
             state_obj = PvPGameState(self.bot, self.players, self.bet, self.channel_id)
             for p in self.players:
                 user_active_views[p.id] = state_obj
@@ -1400,8 +1495,8 @@ class BlackjackPvPLobbyView(discord.ui.View):
                 active_bj_games.discard(p.id)
 
             embed = discord.Embed(
-                title="🛑 SẢNH BLACKJACK SOLO ĐÃ HỦY",
-                description=f"Chủ phòng {self.host.mention} đã hủy bàn. Toàn bộ tiền cược đã được hoàn lại.",
+                title="🛑 SẢNH BLACKJACK CASINO ĐÃ HỦY",
+                description=f"Chủ bàn {self.host.mention} đã hủy bàn. Toàn bộ tiền cược đã được hoàn lại.",
                 color=discord.Color.dark_grey()
             )
             await interaction.response.edit_message(embed=embed, view=None)
@@ -1418,7 +1513,7 @@ class BlackjackPvPLobbyView(discord.ui.View):
             if self.message:
                 try:
                     embed = discord.Embed(
-                        title=f"⌛ SẢNH BLACKJACK SOLO HẾT HẠN ({int(GAME_TIMEOUT_SEC)}s)",
+                        title=f"⌛ SẢNH BLACKJACK CASINO HẾT HẠN ({int(GAME_TIMEOUT_SEC)}s)",
                         description="Không đủ người hoặc quá thời gian chờ. Tiền cược đã được hoàn lại cho mọi người.",
                         color=discord.Color.dark_grey()
                     )
@@ -1564,8 +1659,8 @@ def setup_blackjack(bot):
 
         await start_blackjack_game(ctx.author, ctx.channel.id, tien_cuoc, sender, is_ephemeral_err=False)
 
-    # 2. LỆNH RỦ SOLO BLACKJACK 1v1, 1v1v1... (/bjsolo và !bjsolo)
-    @bot.tree.command(name="bjsolo", description="Tạo sảnh rủ solo Blackjack 1v1, 1v1v1... ăn trọn tiền hũ")
+    # 2. LỆNH MỞ BÀN BLACKJACK CASINO NHIỀU NGƯỜI CƯỢC THEO DEALER (/bjsolo và !bjsolo)
+    @bot.tree.command(name="bjsolo", description="Tạo bàn Blackjack Casino (2-5 người) cùng cược theo bài Nhà Cái")
     @app_commands.describe(
         tien_cuoc="Số tiền cược mỗi người (VD: 500, 10k, half, all)",
         so_nguoi="Số người tối đa trong bàn (từ 2 đến 5 người, mặc định 5)"
@@ -1580,7 +1675,7 @@ def setup_blackjack(bot):
 
         await start_pvp_lobby(interaction.user, interaction.channel.id, tien_cuoc, so_nguoi, sender, is_ephemeral_err=True)
 
-    @bot.command(name="bjsolo", aliases=["bjpvp"])
+    @bot.command(name="bjsolo", aliases=["bjpvp", "bjban"])
     async def prefix_bjsolo(ctx: commands.Context, tien_cuoc: str = "100", so_nguoi: int = 5):
         async def sender(content=None, *, embed=None, view=None):
             return await ctx.send(content=content, embed=embed, view=view)
