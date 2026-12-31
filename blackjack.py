@@ -24,6 +24,7 @@ MAX_BET = 250_000                        # Giới hạn cược tối đa mỗi 
 DAILY_REWARD = 1_000                     # Thưởng điểm danh mỗi ngày
 START_BALANCE = 2_000                    # Vốn khởi nghiệp cho người chơi mới
 MAX_PVP_PLAYERS = 5                      # Hỗ trợ tối đa 5 người (1v1 đến 1v1v1v1v1)
+GAME_TIMEOUT_SEC = 600.0                 # Thời gian chờ tối đa 600s cho sảnh và lượt đánh
 
 SUITS = ["S", "H", "D", "C"]               # Spades, Hearts, Diamonds, Clubs
 RANKS = ["A", "2", "3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K"]
@@ -526,7 +527,7 @@ def render_table_frame(
     return img.convert("RGB")
 
 
-def build_flip_animation_gif(
+def build_flip_media(
     player_name: str,
     bet: int,
     player_hand: list,
@@ -540,7 +541,8 @@ def build_flip_animation_gif(
     prev_d_score: str,
     banner_text: str = "",
     banner_color: tuple = (245, 158, 11),
-) -> tuple[io.BytesIO, str]:
+) -> tuple[discord.File, discord.File]:
+    """Trả về cặp (gif_file_lật_1_lần, png_file_tĩnh_cố_định)."""
     flip_profile = [
         (False, 1.00),
         (False, 0.72),
@@ -599,21 +601,29 @@ def build_flip_animation_gif(
             banner_color=banner_color,
         )
         frames.append(frame)
-        # Giữ khung hình cuối 60 giây (60000ms) để Discord không lặp lại animation lật bài
-        durations.append(60000 if is_last else 38)
+        durations.append(600000 if is_last else 38)
 
-    buf = io.BytesIO()
+    ts = int(time.time() * 1000)
+
+    gif_buf = io.BytesIO()
     frames[0].save(
-        buf,
+        gif_buf,
         format="GIF",
         save_all=True,
         append_images=frames[1:],
         duration=durations,
+        loop=1,
         optimize=False,
     )
-    buf.seek(0)
-    filename = f"bj_{int(time.time() * 1000)}.gif"
-    return buf, filename
+    gif_buf.seek(0)
+    gif_file = discord.File(gif_buf, filename=f"bj_{ts}.gif")
+
+    png_buf = io.BytesIO()
+    frames[-1].save(png_buf, format="PNG")
+    png_buf.seek(0)
+    static_file = discord.File(png_buf, filename=f"bj_static_{ts}.png")
+
+    return gif_file, static_file
 
 
 # ==========================================
@@ -625,20 +635,6 @@ def render_pvp_table_frame(
     banner_text: str = "",
     banner_color: tuple = (245, 158, 11),
 ) -> Image.Image:
-    """
-    rows_data: list các dict cho từng người chơi:
-      {
-        "name": str,
-        "tag": str,          # VD: "ĐANG ĐÁNH", "ĐÃ DẰN", "QUẮC", "CHỜ LƯỢT", "THẮNG"
-        "active": bool,
-        "won": bool,
-        "busted": bool,
-        "hand": list,
-        "states": list,
-        "scales": list,
-        "score_str": str,
-      }
-    """
     n_players = len(rows_data)
     max_cards = max(max(len(r["hand"]) for r in rows_data), 2)
 
@@ -665,7 +661,6 @@ def render_pvp_table_frame(
     draw = ImageDraw.Draw(img)
     draw.rounded_rectangle([10, 10, canvas_w - 11, canvas_h - 11], radius=20, fill=(16, 48, 34, 255), outline=(45, 106, 79, 255), width=3)
 
-    # Thanh tiêu đề Tổng Hũ (Pot)
     title_font = get_font(21)
     mode_label = "v".join(["1"] * n_players)
     header_txt = f"⚔️ BLACKJACK SOLO ({mode_label})  •  TỔNG HŨ: {pot:,} XU"
@@ -705,7 +700,6 @@ def render_pvp_table_frame(
         name_color = (253, 224, 71, 255) if r.get("active") else ((134, 239, 172, 255) if r.get("won") else (226, 232, 240, 255))
         draw.text((38, ry1 + 10), left_label, fill=name_color, font=name_font)
 
-        # Nhãn điểm bên phải
         score_label = f"ĐIỂM: {r['score_str']}"
         sb = draw.textbbox((0, 0), score_label, font=badge_font)
         sw, sh = sb[2] - sb[0], sb[3] - sb[1]
@@ -716,7 +710,6 @@ def render_pvp_table_frame(
         draw.rounded_rectangle([bx1, by1, bx2, by2], radius=10, fill=(15, 23, 42, 225), outline=(245, 158, 11, 210), width=2)
         draw.text((bx1 + 12, by1 + 4), score_label, fill=(251, 191, 36, 255), font=badge_font)
 
-        # Vẽ hàng lá bài của người chơi này
         hand = r["hand"]
         n = len(hand)
         row_w = n * card_w + max(0, n - 1) * gap
@@ -739,17 +732,15 @@ def render_pvp_table_frame(
     return img.convert("RGB")
 
 
-def build_pvp_flip_gif(
+def build_pvp_flip_media(
     state_obj,
     flip_map: dict,
     prev_scores: dict,
     final_scores: dict,
     banner_text: str = "",
     banner_color: tuple = (245, 158, 11),
-) -> tuple[io.BytesIO, str]:
-    """
-    flip_map: {user_id: set_of_card_indices_to_flip}
-    """
+) -> tuple[discord.File, discord.File]:
+    """Trả về cặp (gif_file_lật_1_lần, png_file_tĩnh_cố_định) cho bàn PvP."""
     flip_profile = [
         (False, 1.00),
         (False, 0.72),
@@ -818,20 +809,29 @@ def build_pvp_flip_gif(
             banner_color=banner_color,
         )
         frames.append(frame)
-        durations.append(60000 if is_last else 38)
+        durations.append(600000 if is_last else 38)
 
-    buf = io.BytesIO()
+    ts = int(time.time() * 1000)
+
+    gif_buf = io.BytesIO()
     frames[0].save(
-        buf,
+        gif_buf,
         format="GIF",
         save_all=True,
         append_images=frames[1:],
         duration=durations,
+        loop=1,
         optimize=False,
     )
-    buf.seek(0)
-    filename = f"bjpvp_{int(time.time() * 1000)}.gif"
-    return buf, filename
+    gif_buf.seek(0)
+    gif_file = discord.File(gif_buf, filename=f"bjpvp_{ts}.gif")
+
+    png_buf = io.BytesIO()
+    frames[-1].save(png_buf, format="PNG")
+    png_buf.seek(0)
+    static_file = discord.File(png_buf, filename=f"bjpvp_static_{ts}.png")
+
+    return gif_file, static_file
 
 
 # ==========================================
@@ -839,7 +839,7 @@ def build_pvp_flip_gif(
 # ==========================================
 class BlackjackView(discord.ui.View):
     def __init__(self, bot, user: discord.User, bet: int, channel_id: int):
-        super().__init__(timeout=65.0)
+        super().__init__(timeout=GAME_TIMEOUT_SEC)
         self.bot = bot
         self.user = user
         self.bet = bet
@@ -847,6 +847,7 @@ class BlackjackView(discord.ui.View):
         self.lock = asyncio.Lock()
         self.finished = False
         self.message = None
+        self.step_counter = 0
 
         self.deck = tao_bo_bai()
         self.player_hand = [self.deck.pop(), self.deck.pop()]
@@ -860,6 +861,27 @@ class BlackjackView(discord.ui.View):
         user_active_views.pop(self.user.id, None)
         self.stop()
 
+    def schedule_static_freeze(self, static_file: discord.File, expected_step: int):
+        if not static_file:
+            return
+        asyncio.create_task(self._freeze_to_static(static_file, expected_step))
+
+    async def _freeze_to_static(self, static_file: discord.File, expected_step: int):
+        await asyncio.sleep(0.75)
+        async with self.lock:
+            if self.step_counter != expected_step or not self.message:
+                return
+            try:
+                embed = self.message.embeds[0]
+                embed.set_image(url=f"attachment://{static_file.filename}")
+                await self.message.edit(
+                    embed=embed,
+                    view=None if self.finished else self,
+                    attachments=[static_file]
+                )
+            except Exception:
+                pass
+
     def build_embed(self, status_text: str, color: discord.Color, image_filename: str = None):
         embed = discord.Embed(description=status_text, color=color)
         embed.set_author(
@@ -870,13 +892,14 @@ class BlackjackView(discord.ui.View):
             embed.set_image(url=f"attachment://{image_filename}")
 
         if not self.finished:
-            embed.set_footer(text="Bấm nút bên dưới hoặc gõ hit / stand • Tự động xử thua sau 60s")
+            embed.set_footer(text=f"Bấm nút bên dưới hoặc gõ hit / stand • Cooldown {int(GAME_TIMEOUT_SEC)}s")
         else:
             bal = ensure_user(self.user.id)["balance"]
             embed.set_footer(text=f"Số dư hiện tại: {bal:,} 🪙")
         return embed
 
     def build_initial_turn(self):
+        self.step_counter += 1
         p_total, p_soft = tinh_diem(self.player_hand)
         d_total, d_soft = tinh_diem(self.dealer_hand)
 
@@ -899,9 +922,9 @@ class BlackjackView(discord.ui.View):
                 color = discord.Color.red()
                 banner, b_col = f"NHA CAI BLACKJACK! BAN THUA -{self.bet:,} XU", (239, 68, 68)
 
-            file_obj, fname = None, None
+            gif_file, static_file, fname = None, None, None
             if PIL_AVAILABLE:
-                buf, fname = build_flip_animation_gif(
+                gif_file, static_file = build_flip_media(
                     player_name=self.user.display_name,
                     bet=self.bet,
                     player_hand=self.player_hand,
@@ -916,15 +939,15 @@ class BlackjackView(discord.ui.View):
                     banner_text=banner,
                     banner_color=b_col,
                 )
-                file_obj = discord.File(buf, filename=fname)
+                fname = gif_file.filename
 
-            return self.build_embed(status, color, fname), file_obj, True
+            return self.build_embed(status, color, fname), gif_file, static_file, True
 
         d1_val, d1_soft = tinh_diem([self.dealer_hand[0]])
         status = "Chọn **Rút bài (Hit)** hoặc **Dằn bài (Stand)** để tiếp tục."
-        file_obj, fname = None, None
+        gif_file, static_file, fname = None, None, None
         if PIL_AVAILABLE:
-            buf, fname = build_flip_animation_gif(
+            gif_file, static_file = build_flip_media(
                 player_name=self.user.display_name,
                 bet=self.bet,
                 player_hand=self.player_hand,
@@ -937,15 +960,16 @@ class BlackjackView(discord.ui.View):
                 prev_p_score="?",
                 prev_d_score="?",
             )
-            file_obj = discord.File(buf, filename=fname)
+            fname = gif_file.filename
 
-        return self.build_embed(status, discord.Color.gold(), fname), file_obj, False
+        return self.build_embed(status, discord.Color.gold(), fname), gif_file, static_file, False
 
     async def do_hit(self):
         async with self.lock:
             if self.finished:
-                return None, None
+                return None, None, None
 
+            self.step_counter += 1
             prev_p_total, prev_p_soft = tinh_diem(self.player_hand)
             prev_p_str = format_score(prev_p_total, prev_p_soft)
             d1_val, d1_soft = tinh_diem([self.dealer_hand[0]])
@@ -961,9 +985,9 @@ class BlackjackView(discord.ui.View):
                 d_total, d_soft = tinh_diem(self.dealer_hand)
                 status = f"💥 **QUẮC ({p_total} điểm)!** Bạn đã thua và mất **{self.bet:,} 🪙**."
 
-                file_obj, fname = None, None
+                gif_file, static_file, fname = None, None, None
                 if PIL_AVAILABLE:
-                    buf, fname = build_flip_animation_gif(
+                    gif_file, static_file = build_flip_media(
                         player_name=self.user.display_name,
                         bet=self.bet,
                         player_hand=self.player_hand,
@@ -978,9 +1002,9 @@ class BlackjackView(discord.ui.View):
                         banner_text=f"QUAC ({p_total} DIEM)! BAN THUA -{self.bet:,} XU",
                         banner_color=(239, 68, 68),
                     )
-                    file_obj = discord.File(buf, filename=fname)
+                    fname = gif_file.filename
 
-                return self.build_embed(status, discord.Color.red(), fname), file_obj
+                return self.build_embed(status, discord.Color.red(), fname), gif_file, static_file
 
             if p_total == 21:
                 return await self._resolve_dealer_locked(
@@ -989,9 +1013,9 @@ class BlackjackView(discord.ui.View):
                 )
 
             status = "Bạn vừa rút thêm 1 lá. Chọn **Rút bài** hoặc **Dằn bài**."
-            file_obj, fname = None, None
+            gif_file, static_file, fname = None, None, None
             if PIL_AVAILABLE:
-                buf, fname = build_flip_animation_gif(
+                gif_file, static_file = build_flip_media(
                     player_name=self.user.display_name,
                     bet=self.bet,
                     player_hand=self.player_hand,
@@ -1004,14 +1028,15 @@ class BlackjackView(discord.ui.View):
                     prev_p_score=f"{prev_p_str} + ?",
                     prev_d_score=prev_d_str,
                 )
-                file_obj = discord.File(buf, filename=fname)
+                fname = gif_file.filename
 
-            return self.build_embed(status, discord.Color.gold(), fname), file_obj
+            return self.build_embed(status, discord.Color.gold(), fname), gif_file, static_file
 
     async def do_stand(self):
         async with self.lock:
             if self.finished:
-                return None, None
+                return None, None, None
+            self.step_counter += 1
             p_total, p_soft = tinh_diem(self.player_hand)
             return await self._resolve_dealer_locked(
                 extra_p_flip=set(),
@@ -1054,9 +1079,9 @@ class BlackjackView(discord.ui.View):
             color = discord.Color.light_grey()
             banner, b_col = f"HOA TIEN ({p_total} VS {d_total})!", (148, 163, 184)
 
-        file_obj, fname = None, None
+        gif_file, static_file, fname = None, None, None
         if PIL_AVAILABLE:
-            buf, fname = build_flip_animation_gif(
+            gif_file, static_file = build_flip_media(
                 player_name=self.user.display_name,
                 bet=self.bet,
                 player_hand=self.player_hand,
@@ -1071,29 +1096,31 @@ class BlackjackView(discord.ui.View):
                 banner_text=banner,
                 banner_color=b_col,
             )
-            file_obj = discord.File(buf, filename=fname)
+            fname = gif_file.filename
 
-        return self.build_embed(status, color, fname), file_obj
+        return self.build_embed(status, color, fname), gif_file, static_file
 
     async def handle_chat_command(self, cmd: str):
         if cmd in ["hit", "h", "rut", "rút"]:
-            embed, file_obj = await self.do_hit()
+            embed, gif_file, static_file = await self.do_hit()
             if embed and self.message:
                 try:
                     kwargs = {"embed": embed, "view": None if self.finished else self}
-                    if file_obj:
-                        kwargs["attachments"] = [file_obj]
+                    if gif_file:
+                        kwargs["attachments"] = [gif_file]
                     await self.message.edit(**kwargs)
+                    self.schedule_static_freeze(static_file, self.step_counter)
                 except Exception:
                     pass
         elif cmd in ["stand", "s", "dan", "dằn"]:
-            embed, file_obj = await self.do_stand()
+            embed, gif_file, static_file = await self.do_stand()
             if embed and self.message:
                 try:
                     kwargs = {"embed": embed, "view": None}
-                    if file_obj:
-                        kwargs["attachments"] = [file_obj]
+                    if gif_file:
+                        kwargs["attachments"] = [gif_file]
                     await self.message.edit(**kwargs)
+                    self.schedule_static_freeze(static_file, self.step_counter)
                 except Exception:
                     pass
 
@@ -1104,12 +1131,13 @@ class BlackjackView(discord.ui.View):
             return
 
         await interaction.response.defer()
-        embed, file_obj = await self.do_hit()
+        embed, gif_file, static_file = await self.do_hit()
         if embed:
             kwargs = {"embed": embed, "view": None if self.finished else self}
-            if file_obj:
-                kwargs["attachments"] = [file_obj]
+            if gif_file:
+                kwargs["attachments"] = [gif_file]
             await interaction.edit_original_response(**kwargs)
+            self.schedule_static_freeze(static_file, self.step_counter)
 
     @discord.ui.button(label="🛑 Dằn bài (Stand)", style=discord.ButtonStyle.secondary)
     async def btn_stand(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -1118,23 +1146,25 @@ class BlackjackView(discord.ui.View):
             return
 
         await interaction.response.defer()
-        embed, file_obj = await self.do_stand()
+        embed, gif_file, static_file = await self.do_stand()
         if embed:
             kwargs = {"embed": embed, "view": None}
-            if file_obj:
-                kwargs["attachments"] = [file_obj]
+            if gif_file:
+                kwargs["attachments"] = [gif_file]
             await interaction.edit_original_response(**kwargs)
+            self.schedule_static_freeze(static_file, self.step_counter)
 
     async def on_timeout(self):
         async with self.lock:
             if self.finished:
                 return
+            self.step_counter += 1
             self.finish_cleanup()
             update_balance(self.user.id, 0, loss_delta=1)
             if self.message:
                 try:
                     embed = self.build_embed(
-                        f"⌛ **HẾT THỜI GIAN!** Bạn bỏ bàn và mất **{self.bet:,} 🪙**.",
+                        f"⌛ **HẾT THỜI GIAN ({int(GAME_TIMEOUT_SEC)}s)!** Bạn bỏ bàn và mất **{self.bet:,} 🪙**.",
                         discord.Color.dark_grey(),
                         image_filename=None
                     )
@@ -1158,6 +1188,7 @@ class PvPGameState:
         self.message = None
         self.turn_idx = 0
         self.winner_ids = set()
+        self.step_counter = 0
 
         num_decks = 2 if len(players) >= 4 else 1
         self.deck = tao_bo_bai(num_decks=num_decks)
@@ -1183,6 +1214,26 @@ class PvPGameState:
             active_bj_games.discard(p.id)
             user_active_views.pop(p.id, None)
 
+    def schedule_static_freeze(self, static_file: discord.File, expected_step: int):
+        if not static_file:
+            return
+        asyncio.create_task(self._freeze_to_static(static_file, expected_step))
+
+    async def _freeze_to_static(self, static_file: discord.File, expected_step: int):
+        await asyncio.sleep(0.75)
+        async with self.lock:
+            if self.step_counter != expected_step or not self.message:
+                return
+            try:
+                embed = self.message.embeds[0]
+                embed.set_image(url=f"attachment://{static_file.filename}")
+                kwargs = {"embed": embed, "attachments": [static_file]}
+                if self.finished:
+                    kwargs["view"] = None
+                await self.message.edit(**kwargs)
+            except Exception:
+                pass
+
     def build_embed(self, status_text: str, color: discord.Color, image_filename: str = None):
         mode_str = "v".join(["1"] * len(self.players))
         embed = discord.Embed(description=status_text, color=color)
@@ -1195,16 +1246,16 @@ class PvPGameState:
 
         if not self.finished:
             cur_p = self.players[self.turn_idx]
-            embed.set_footer(text=f"Lượt của {cur_p.display_name} • Bấm nút hoặc gõ hit / stand (Tự dằn sau 45s)")
+            embed.set_footer(text=f"Lượt của {cur_p.display_name} • Bấm nút hoặc gõ hit / stand (Cooldown {int(GAME_TIMEOUT_SEC)}s)")
         else:
             embed.set_footer(text=f"Ván đấu {mode_str} đã kết thúc • Mức cược: {self.bet:,} 🪙/người")
         return embed
 
     def start_match(self):
+        self.step_counter += 1
         prev_scores = {p.id: "?" for p in self.players}
         flip_map = {p.id: {0} for p in self.players}
 
-        # Mở bài cho người đầu tiên (nếu có Blackjack 21 tự nhiên thì tự động chuyển tiếp)
         while self.turn_idx < len(self.players):
             cur_p = self.players[self.turn_idx]
             self.revealed[cur_p.id] = True
@@ -1224,18 +1275,18 @@ class PvPGameState:
         cur_p = self.players[self.turn_idx]
         status = f"🎯 Đến lượt {cur_p.mention} ra quyết định! Chọn **Rút bài (Hit)** hoặc **Dằn bài (Stand)**."
 
-        file_obj, fname = None, None
+        gif_file, static_file, fname = None, None, None
         if PIL_AVAILABLE:
-            buf, fname = build_pvp_flip_gif(
+            gif_file, static_file = build_pvp_flip_media(
                 state_obj=self,
                 flip_map=flip_map,
                 prev_scores=prev_scores,
                 final_scores=final_scores,
             )
-            file_obj = discord.File(buf, filename=fname)
+            fname = gif_file.filename
 
         view = BlackjackPvPTurnView(self)
-        return self.build_embed(status, discord.Color.gold(), fname), file_obj, view
+        return self.build_embed(status, discord.Color.gold(), fname), gif_file, static_file, view
 
     def _advance_to_next_player(self, flip_map: dict, prev_scores: dict):
         self.turn_idx += 1
@@ -1258,22 +1309,21 @@ class PvPGameState:
         nxt_p = self.players[self.turn_idx]
         status = f"🎯 Lượt kế tiếp: {nxt_p.mention}! Chọn **Rút bài (Hit)** hoặc **Dằn bài (Stand)**."
 
-        file_obj, fname = None, None
+        gif_file, static_file, fname = None, None, None
         if PIL_AVAILABLE:
-            buf, fname = build_pvp_flip_gif(
+            gif_file, static_file = build_pvp_flip_media(
                 state_obj=self,
                 flip_map=flip_map,
                 prev_scores=prev_scores,
                 final_scores=final_scores,
             )
-            file_obj = discord.File(buf, filename=fname)
+            fname = gif_file.filename
 
         view = BlackjackPvPTurnView(self)
-        return self.build_embed(status, discord.Color.gold(), fname), file_obj, view
+        return self.build_embed(status, discord.Color.gold(), fname), gif_file, static_file, view
 
     def _finalize_match(self, flip_map: dict, prev_scores: dict):
         self.cleanup()
-        # Mở toàn bộ lá bài chưa lật (nếu có)
         for p in self.players:
             if not self.revealed[p.id]:
                 self.revealed[p.id] = True
@@ -1281,7 +1331,6 @@ class PvPGameState:
 
         final_scores = self.get_scores_snapshot()
 
-        # Tính điểm xếp hạng: (is_natural_bj, total_score)
         valid_contenders = []
         for p in self.players:
             hand = self.hands[p.id]
@@ -1291,7 +1340,6 @@ class PvPGameState:
                 valid_contenders.append((p, (1 if is_nat_bj else 0, tot), tot, is_nat_bj))
 
         if not valid_contenders:
-            # Cả bàn cùng quắc -> Hoàn tiền cược
             for p in self.players:
                 update_balance(p.id, self.bet)
             status = f"💥 **CẢ BÀN CÙNG QUẮC!** Hòa tiền, hoàn lại **{self.bet:,} 🪙** cho mỗi người chơi."
@@ -1331,9 +1379,9 @@ class PvPGameState:
                 banner = f"HOA DIEM ({win_tot})! CHIA HU {share:,} XU/NGUOI"
                 b_col = (245, 158, 11)
 
-        file_obj, fname = None, None
+        gif_file, static_file, fname = None, None, None
         if PIL_AVAILABLE:
-            buf, fname = build_pvp_flip_gif(
+            gif_file, static_file = build_pvp_flip_media(
                 state_obj=self,
                 flip_map=flip_map,
                 prev_scores=prev_scores,
@@ -1341,15 +1389,16 @@ class PvPGameState:
                 banner_text=banner,
                 banner_color=b_col,
             )
-            file_obj = discord.File(buf, filename=fname)
+            fname = gif_file.filename
 
-        return self.build_embed(status, color, fname), file_obj, None
+        return self.build_embed(status, color, fname), gif_file, static_file, None
 
     async def player_hit(self, user_id: int):
         async with self.lock:
             if self.finished or self.players[self.turn_idx].id != user_id:
-                return None, None, None
+                return None, None, None, None
 
+            self.step_counter += 1
             prev_scores = self.get_scores_snapshot()
             new_c_idx = len(self.hands[user_id])
             self.hands[user_id].append(self.deck.pop())
@@ -1368,24 +1417,25 @@ class PvPGameState:
             cur_p = self.players[self.turn_idx]
             status = f"🎴 {cur_p.mention} vừa rút thêm 1 lá (`{format_score(tot, soft)}` điểm). Tiếp tục **Rút bài** hoặc **Dằn bài**."
 
-            file_obj, fname = None, None
+            gif_file, static_file, fname = None, None, None
             if PIL_AVAILABLE:
-                buf, fname = build_pvp_flip_gif(
+                gif_file, static_file = build_pvp_flip_media(
                     state_obj=self,
                     flip_map=flip_map,
                     prev_scores=prev_scores,
                     final_scores=final_scores,
                 )
-                file_obj = discord.File(buf, filename=fname)
+                fname = gif_file.filename
 
             view = BlackjackPvPTurnView(self)
-            return self.build_embed(status, discord.Color.gold(), fname), file_obj, view
+            return self.build_embed(status, discord.Color.gold(), fname), gif_file, static_file, view
 
-    async def player_stand(self, user_id: int, auto_timeout: bool = False):
+    async def player_stand(self, user_id: int):
         async with self.lock:
             if self.finished or self.players[self.turn_idx].id != user_id:
-                return None, None, None
+                return None, None, None, None
 
+            self.step_counter += 1
             prev_scores = self.get_scores_snapshot()
             self.statuses[user_id] = "stood"
             flip_map = {}
@@ -1395,25 +1445,26 @@ class PvPGameState:
         if self.finished or self.players[self.turn_idx].id != author_id:
             return
         if cmd in ["hit", "h", "rut", "rút"]:
-            embed, file_obj, view = await self.player_hit(author_id)
+            embed, gif_file, static_file, view = await self.player_hit(author_id)
         elif cmd in ["stand", "s", "dan", "dằn"]:
-            embed, file_obj, view = await self.player_stand(author_id)
+            embed, gif_file, static_file, view = await self.player_stand(author_id)
         else:
             return
 
         if embed and self.message:
             try:
                 kwargs = {"embed": embed, "view": view}
-                if file_obj:
-                    kwargs["attachments"] = [file_obj]
+                if gif_file:
+                    kwargs["attachments"] = [gif_file]
                 await self.message.edit(**kwargs)
+                self.schedule_static_freeze(static_file, self.step_counter)
             except Exception:
                 pass
 
 
 class BlackjackPvPTurnView(discord.ui.View):
     def __init__(self, state_obj: PvPGameState):
-        super().__init__(timeout=45.0)
+        super().__init__(timeout=GAME_TIMEOUT_SEC)
         self.state = state_obj
         self.turn_user_id = state_obj.players[state_obj.turn_idx].id
 
@@ -1425,12 +1476,13 @@ class BlackjackPvPTurnView(discord.ui.View):
 
         self.stop()
         await interaction.response.defer()
-        embed, file_obj, next_view = await self.state.player_hit(interaction.user.id)
+        embed, gif_file, static_file, next_view = await self.state.player_hit(interaction.user.id)
         if embed:
             kwargs = {"embed": embed, "view": next_view}
-            if file_obj:
-                kwargs["attachments"] = [file_obj]
+            if gif_file:
+                kwargs["attachments"] = [gif_file]
             await interaction.edit_original_response(**kwargs)
+            self.state.schedule_static_freeze(static_file, self.state.step_counter)
 
     @discord.ui.button(label="🛑 Dằn bài (Stand)", style=discord.ButtonStyle.secondary)
     async def btn_stand(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -1440,30 +1492,32 @@ class BlackjackPvPTurnView(discord.ui.View):
 
         self.stop()
         await interaction.response.defer()
-        embed, file_obj, next_view = await self.state.player_stand(interaction.user.id)
+        embed, gif_file, static_file, next_view = await self.state.player_stand(interaction.user.id)
         if embed:
             kwargs = {"embed": embed, "view": next_view}
-            if file_obj:
-                kwargs["attachments"] = [file_obj]
+            if gif_file:
+                kwargs["attachments"] = [gif_file]
             await interaction.edit_original_response(**kwargs)
+            self.state.schedule_static_freeze(static_file, self.state.step_counter)
 
     async def on_timeout(self):
         if self.state.finished or self.state.players[self.state.turn_idx].id != self.turn_user_id:
             return
-        embed, file_obj, next_view = await self.state.player_stand(self.turn_user_id, auto_timeout=True)
+        embed, gif_file, static_file, next_view = await self.state.player_stand(self.turn_user_id)
         if embed and self.state.message:
             try:
                 kwargs = {"embed": embed, "view": next_view}
-                if file_obj:
-                    kwargs["attachments"] = [file_obj]
+                if gif_file:
+                    kwargs["attachments"] = [gif_file]
                 await self.state.message.edit(**kwargs)
+                self.state.schedule_static_freeze(static_file, self.state.step_counter)
             except Exception:
                 pass
 
 
 class BlackjackPvPLobbyView(discord.ui.View):
     def __init__(self, bot, host: discord.User, bet: int, channel_id: int, max_players: int = MAX_PVP_PLAYERS):
-        super().__init__(timeout=120.0)
+        super().__init__(timeout=GAME_TIMEOUT_SEC)
         self.bot = bot
         self.host = host
         self.bet = bet
@@ -1492,7 +1546,7 @@ class BlackjackPvPLobbyView(discord.ui.View):
             ),
             color=discord.Color.blurple()
         )
-        embed.set_footer(text="Chủ phòng bấm Bắt Đầu khi có từ 2 người trở lên • Tự hủy sau 2 phút")
+        embed.set_footer(text=f"Chủ phòng bấm Bắt Đầu khi có từ 2 người trở lên • Cooldown sảnh {int(GAME_TIMEOUT_SEC)}s")
         return embed
 
     @discord.ui.button(label="✋ Tham Gia Cược", style=discord.ButtonStyle.primary)
@@ -1554,12 +1608,13 @@ class BlackjackPvPLobbyView(discord.ui.View):
             for p in self.players:
                 user_active_views[p.id] = state_obj
 
-            embed, file_obj, turn_view = state_obj.start_match()
+            embed, gif_file, static_file, turn_view = state_obj.start_match()
             kwargs = {"embed": embed, "view": turn_view}
-            if file_obj:
-                kwargs["attachments"] = [file_obj]
+            if gif_file:
+                kwargs["attachments"] = [gif_file]
             msg = await interaction.edit_original_response(**kwargs)
             state_obj.message = msg
+            state_obj.schedule_static_freeze(static_file, state_obj.step_counter)
 
     @discord.ui.button(label="❌ Hủy Phòng", style=discord.ButtonStyle.danger)
     async def btn_cancel(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -1597,7 +1652,7 @@ class BlackjackPvPLobbyView(discord.ui.View):
             if self.message:
                 try:
                     embed = discord.Embed(
-                        title="⌛ SẢNH BLACKJACK SOLO HẾT HẠN",
+                        title=f"⌛ SẢNH BLACKJACK SOLO HẾT HẠN ({int(GAME_TIMEOUT_SEC)}s)",
                         description="Không đủ người hoặc quá thời gian chờ. Tiền cược đã được hoàn lại cho mọi người.",
                         color=discord.Color.dark_grey()
                     )
@@ -1662,14 +1717,17 @@ def setup_blackjack(bot):
         try:
             update_balance(user.id, -bet)
             view = BlackjackView(bot, user, bet, channel_id)
-            embed, file_obj, instant_end = view.build_initial_turn()
+            embed, gif_file, static_file, instant_end = view.build_initial_turn()
 
             if instant_end:
-                await send_func(embed=embed, view=None, file=file_obj)
+                msg = await send_func(embed=embed, view=None, file=gif_file)
+                view.message = msg
+                view.schedule_static_freeze(static_file, view.step_counter)
             else:
                 user_active_views[user.id] = view
-                msg = await send_func(embed=embed, view=view, file=file_obj)
+                msg = await send_func(embed=embed, view=view, file=gif_file)
                 view.message = msg
+                view.schedule_static_freeze(static_file, view.step_counter)
         except Exception as e:
             active_bj_games.discard(user.id)
             user_active_views.pop(user.id, None)
