@@ -10,11 +10,11 @@ import time
 # CẤU HÌNH HỆ THỐNG BLACKJACK (CHUẨN OWO)
 # ==========================================
 DB_FILE = "blackjack_economy.db"
-CHANNEL_NHA_TU = 1552432404730486864  # Dùng chung guild để tìm kênh database-nhatu
-MONEY_ADMIN_IDS = [489462098896617513]  # Danh sách ID có quyền cộng tiền
-MAX_BET = 250_000                     # Giới hạn cược tối đa mỗi ván giống OwO
-DAILY_REWARD = 1_000                  # Thưởng điểm danh mỗi ngày
-START_BALANCE = 2_000                 # Vốn khởi nghiệp cho người chơi mới
+CHANNEL_NHA_TU = 1552432404730486864     # Dùng chung guild để tìm kênh database-nhatu
+MONEY_ADMIN_IDS = [489462098896617513]     # Danh sách ID có quyền cộng tiền
+MAX_BET = 250_000                        # Giới hạn cược tối đa mỗi ván giống OwO
+DAILY_REWARD = 1_000                     # Thưởng điểm danh mỗi ngày
+START_BALANCE = 2_000                    # Vốn khởi nghiệp cho người chơi mới
 
 SUITS = ["♠️", "♥️", "♦️", "♣️"]
 RANKS = ["A", "2", "3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K"]
@@ -144,7 +144,7 @@ def update_balance(user_id, delta, win_delta=0, loss_delta=0):
 
 
 # ==========================================
-# LOGIC BỘ BÀI & TÍNH ĐIỂM CHUẨN OWO
+# LOGIC BỘ BÀI, TÍNH ĐIỂM & HIỂN THỊ THẺ
 # ==========================================
 def tao_bo_bai():
     deck = [(rank, suit) for suit in SUITS for rank in RANKS]
@@ -172,15 +172,31 @@ def tinh_diem(hand):
     return total, is_soft
 
 
-def format_hand(hand, hide_second=False):
-    if hide_second and len(hand) >= 2:
-        r1, s1 = hand[0]
-        return f"`{s1}{r1}`  `🂠`"
-    return "  ".join([f"`{suit}{rank}`" for rank, suit in hand])
-
-
 def format_score(total, is_soft):
     return f"{total}*" if is_soft else f"{total}"
+
+
+def render_cards(cards, card_states=None):
+    """
+    card_states: danh sách trạng thái từng lá bài:
+      - 'up'   : ngửa mặt bài (`♠️ A`)
+      - 'down' : úp bài (`🂠 ??`)
+      - 'flip' : đang lật bài (`✨ 🃏`)
+    """
+    if not cards:
+        return "`...`"
+    if card_states is None:
+        card_states = ["up"] * len(cards)
+
+    tokens = []
+    for (rank, suit), state in zip(cards, card_states):
+        if state == "down":
+            tokens.append("`🂠 ??`")
+        elif state == "flip":
+            tokens.append("`✨ 🃏`")
+        else:
+            tokens.append(f"`{suit} {rank}`")
+    return "  ".join(tokens)
 
 
 def parse_bet(bet_input: str, current_balance: int):
@@ -190,13 +206,18 @@ def parse_bet(bet_input: str, current_balance: int):
             return None, "❌ Bạn đã cháy túi (`0 🪙`)! Dùng `/daily` để nhận trợ cấp."
         return min(current_balance, MAX_BET), None
 
+    if s == "half":
+        if current_balance <= 1:
+            return None, "❌ Số dư không đủ để chia đôi đặt cược!"
+        return min(current_balance // 2, MAX_BET), None
+
     try:
         if s.endswith("k"):
             val = int(float(s[:-1]) * 1000)
         else:
             val = int(s)
     except ValueError:
-        return None, "❌ Số tiền cược không hợp lệ! Nhập số (VD: `500`, `10k`) hoặc `all`."
+        return None, "❌ Số tiền cược không hợp lệ! Nhập số (VD: `500`, `10k`), `half` hoặc `all`."
 
     if val <= 0:
         return None, "❌ Tiền cược phải lớn hơn `0`!"
@@ -208,52 +229,73 @@ def parse_bet(bet_input: str, current_balance: int):
     return val, None
 
 
+async def safe_edit_msg(msg: discord.Message, embed: discord.Embed, view=None):
+    if not msg:
+        return
+    try:
+        await msg.edit(embed=embed, view=view)
+    except Exception:
+        pass
+
+
 # ==========================================
-# CLASS ĐIỀU KHIỂN VÁN BLACKJACK
+# CLASS ĐIỀU KHIỂN VÁN BLACKJACK CÓ ANIMATION
 # ==========================================
 class BlackjackView(discord.ui.View):
     def __init__(self, bot, user: discord.User, bet: int, channel_id: int):
-        super().__init__(timeout=60.0)
+        super().__init__(timeout=75.0)
         self.bot = bot
         self.user = user
         self.bet = bet
         self.channel_id = channel_id
         self.lock = asyncio.Lock()
         self.finished = False
+        self.animating = False
         self.message = None
 
         self.deck = tao_bo_bai()
         self.player_hand = [self.deck.pop(), self.deck.pop()]
         self.dealer_hand = [self.deck.pop(), self.deck.pop()]
 
-    def build_embed(self, state="playing", status_text="", color=discord.Color.gold()):
-        p_total, p_soft = tinh_diem(self.player_hand)
-        d_total, d_soft = tinh_diem(self.dealer_hand)
+    def set_buttons_disabled(self, disabled: bool):
+        for item in self.children:
+            item.disabled = disabled
 
+    def build_custom_embed(
+        self,
+        p_cards,
+        p_states,
+        p_score_str,
+        d_cards,
+        d_states,
+        d_score_str,
+        status_text="",
+        color=discord.Color.gold(),
+        footer_text=None
+    ):
         embed = discord.Embed(color=color)
         embed.set_author(
             name=f"{self.user.display_name} đã đặt cược {self.bet:,} 🪙 chơi Blackjack",
             icon_url=self.user.display_avatar.url
         )
 
-        p_str = format_hand(self.player_hand)
-        p_label = f"👤 Bài của bạn [{format_score(p_total, p_soft)}]"
-
-        if state == "playing":
-            d_first_val, d_first_soft = tinh_diem([self.dealer_hand[0]])
-            d_str = format_hand(self.dealer_hand, hide_second=True)
-            d_label = f"🤖 Nhà Cái [{format_score(d_first_val, d_first_soft)} + ?]"
-        else:
-            d_str = format_hand(self.dealer_hand, hide_second=False)
-            d_label = f"🤖 Nhà Cái [{format_score(d_total, d_soft)}]"
-
-        embed.add_field(name=p_label, value=p_str, inline=True)
-        embed.add_field(name=d_label, value=d_str, inline=True)
+        embed.add_field(
+            name=f"👤 Bài của bạn [{p_score_str}]",
+            value=render_cards(p_cards, p_states),
+            inline=True
+        )
+        embed.add_field(
+            name=f"🤖 Nhà Cái [{d_score_str}]",
+            value=render_cards(d_cards, d_states),
+            inline=True
+        )
 
         if status_text:
             embed.description = status_text
 
-        if state == "playing":
+        if footer_text:
+            embed.set_footer(text=footer_text)
+        elif not self.finished:
             embed.set_footer(text="Bấm nút bên dưới hoặc gõ hit / stand • Tự động xử thua sau 60s")
         else:
             bal = ensure_user(self.user.id)["balance"]
@@ -261,141 +303,289 @@ class BlackjackView(discord.ui.View):
 
         return embed
 
+    def build_playing_embed(self, status_text="Chọn **Rút bài (Hit)** hoặc **Dằn bài (Stand)** để tiếp tục."):
+        p_total, p_soft = tinh_diem(self.player_hand)
+        d_first_val, d_first_soft = tinh_diem([self.dealer_hand[0]])
+        return self.build_custom_embed(
+            p_cards=self.player_hand,
+            p_states=["up"] * len(self.player_hand),
+            p_score_str=format_score(p_total, p_soft),
+            d_cards=self.dealer_hand,
+            d_states=["up", "down"],
+            d_score_str=f"{format_score(d_first_val, d_first_soft)} + ?",
+            status_text=status_text,
+            color=discord.Color.gold()
+        )
+
     def finish_cleanup(self):
         self.finished = True
-        for item in self.children:
-            item.disabled = True
+        self.animating = False
+        self.set_buttons_disabled(True)
         active_bj_games.discard(self.user.id)
+        user_active_views.pop(self.user.id, None)
         self.stop()
 
-    async def check_initial_blackjack(self):
-        p_total, _ = tinh_diem(self.player_hand)
-        d_total, _ = tinh_diem(self.dealer_hand)
+    # ------------------------------------------
+    # ANIMATION 1: CHIA BÀI & LẬT THẺ ĐẦU VÁN
+    # ------------------------------------------
+    async def play_deal_animation(self):
+        async with self.lock:
+            self.animating = True
+            self.set_buttons_disabled(True)
 
-        if p_total == 21 or d_total == 21:
-            self.finish_cleanup()
-            if p_total == 21 and d_total == 21:
-                update_balance(self.user.id, self.bet)
-                return self.build_embed(
-                    state="ended",
-                    status_text=f"🤝 **CẢ HAI CÙNG BLACKJACK!** Hòa tiền, hoàn lại **{self.bet:,} 🪙**.",
-                    color=discord.Color.light_grey()
-                ), True
-            elif p_total == 21:
-                payout = self.bet * 2
-                update_balance(self.user.id, payout, win_delta=1)
-                return self.build_embed(
-                    state="ended",
-                    status_text=f"🎉 **BLACKJACK!** Bạn thắng ngay lập tức và nhận **{payout:,} 🪙** (`+{self.bet:,} 🪙`)!",
-                    color=discord.Color.green()
-                ), True
-            else:
-                update_balance(self.user.id, 0, loss_delta=1)
-                return self.build_embed(
-                    state="ended",
-                    status_text=f"💀 **NHÀ CÁI CÓ BLACKJACK!** Bạn thua và mất **{self.bet:,} 🪙**.",
-                    color=discord.Color.red()
-                ), True
+            # Frame 1: Chia 2 lá úp cho người chơi & 1 lá úp cho Nhà Cái
+            f1 = self.build_custom_embed(
+                p_cards=self.player_hand,
+                p_states=["flip", "down"],
+                p_score_str="?",
+                d_cards=[self.dealer_hand[0]],
+                d_states=["down"],
+                d_score_str="?",
+                status_text="🎴 *Đang xào bài và chia bài...*",
+                color=discord.Color.blurple(),
+                footer_text="Đang chia bài..."
+            )
+            await safe_edit_msg(self.message, f1, view=self)
+            await asyncio.sleep(0.65)
 
-        return self.build_embed(
-            state="playing",
-            status_text="Chọn **Rút bài (Hit)** hoặc **Dằn bài (Stand)** để tiếp tục.",
-            color=discord.Color.gold()
-        ), False
+            # Frame 2: Lật lá 1 của người chơi, lá 2 đang lật; Nhà cái ngửa lá 1 & nhận lá 2 úp
+            p1_val, p1_soft = tinh_diem([self.player_hand[0]])
+            d1_val, d1_soft = tinh_diem([self.dealer_hand[0]])
+            f2 = self.build_custom_embed(
+                p_cards=self.player_hand,
+                p_states=["up", "flip"],
+                p_score_str=f"{format_score(p1_val, p1_soft)} + ?",
+                d_cards=self.dealer_hand,
+                d_states=["up", "down"],
+                d_score_str=f"{format_score(d1_val, d1_soft)} + ?",
+                status_text="✨ *Đang lật bài...*",
+                color=discord.Color.blurple(),
+                footer_text="Đang lật bài..."
+            )
+            await safe_edit_msg(self.message, f2, view=self)
+            await asyncio.sleep(0.65)
 
+            # Frame 3: Lật hoàn chỉnh 2 lá của người chơi -> Kiểm tra Blackjack tự nhiên
+            p_total, _ = tinh_diem(self.player_hand)
+            d_total, _ = tinh_diem(self.dealer_hand)
+
+            if p_total == 21 or d_total == 21:
+                await self._animate_dealer_flip_and_finish(natural_bj=True)
+                return
+
+            self.animating = False
+            self.set_buttons_disabled(False)
+            await safe_edit_msg(self.message, self.build_playing_embed(), view=self)
+
+    # ------------------------------------------
+    # ANIMATION 2: RÚT THÊM 1 LÁ (HIT)
+    # ------------------------------------------
     async def do_hit(self):
         async with self.lock:
-            if self.finished:
-                return None
+            if self.finished or self.animating:
+                return
 
-            self.player_hand.append(self.deck.pop())
-            p_total, _ = tinh_diem(self.player_hand)
+            self.animating = True
+            self.set_buttons_disabled(True)
+
+            new_card = self.deck.pop()
+            self.player_hand.append(new_card)
+
+            p_prev_total, p_prev_soft = tinh_diem(self.player_hand[:-1])
+            d1_val, d1_soft = tinh_diem([self.dealer_hand[0]])
+
+            # Frame 1: Lá mới xuất hiện ở trạng thái đang lật (✨ 🃏)
+            p_states_flip = ["up"] * (len(self.player_hand) - 1) + ["flip"]
+            f_flip = self.build_custom_embed(
+                p_cards=self.player_hand,
+                p_states=p_states_flip,
+                p_score_str=f"{format_score(p_prev_total, p_prev_soft)} + ?",
+                d_cards=self.dealer_hand,
+                d_states=["up", "down"],
+                d_score_str=f"{format_score(d1_val, d1_soft)} + ?",
+                status_text="🎴 *Bạn rút thêm 1 lá... đang lật bài!*",
+                color=discord.Color.blurple(),
+                footer_text="Đang lật lá bài mới..."
+            )
+            await safe_edit_msg(self.message, f_flip, view=self)
+            await asyncio.sleep(0.65)
+
+            # Frame 2: Ngửa lá bài mới và tính điểm
+            p_total, p_soft = tinh_diem(self.player_hand)
 
             if p_total > 21:
                 self.finish_cleanup()
                 update_balance(self.user.id, 0, loss_delta=1)
-                return self.build_embed(
-                    state="ended",
+                f_bust = self.build_custom_embed(
+                    p_cards=self.player_hand,
+                    p_states=["up"] * len(self.player_hand),
+                    p_score_str=format_score(p_total, p_soft),
+                    d_cards=self.dealer_hand,
+                    d_states=["up", "up"],
+                    d_score_str=format_score(*tinh_diem(self.dealer_hand)),
                     status_text=f"💥 **QUẮC ({p_total} điểm)!** Bạn đã thua và mất **{self.bet:,} 🪙**.",
                     color=discord.Color.red()
                 )
+                await safe_edit_msg(self.message, f_bust, view=None)
+                return
 
+            # Nếu chạm đúng 21 điểm -> Tự động dằn bài & lật bài Nhà cái giống OwO
             if p_total == 21:
-                return await self._resolve_dealer_locked()
+                await self._animate_dealer_flip_and_finish(natural_bj=False)
+                return
 
-            return self.build_embed(
-                state="playing",
-                status_text="Bạn vừa rút thêm 1 lá. Chọn **Rút bài** hoặc **Dằn bài**.",
-                color=discord.Color.gold()
+            self.animating = False
+            self.set_buttons_disabled(False)
+            await safe_edit_msg(
+                self.message,
+                self.build_playing_embed("Bạn vừa rút thêm 1 lá. Chọn **Rút bài** hoặc **Dằn bài**."),
+                view=self
             )
 
+    # ------------------------------------------
+    # ANIMATION 3: DẰN BÀI & NHÀ CÁI LẬT BÀI (STAND)
+    # ------------------------------------------
     async def do_stand(self):
         async with self.lock:
-            if self.finished:
-                return None
-            return await self._resolve_dealer_locked()
+            if self.finished or self.animating:
+                return
+            self.animating = True
+            self.set_buttons_disabled(True)
+            await self._animate_dealer_flip_and_finish(natural_bj=False)
 
-    async def _resolve_dealer_locked(self):
-        self.finish_cleanup()
-        p_total, _ = tinh_diem(self.player_hand)
-        d_total, _ = tinh_diem(self.dealer_hand)
+    async def _animate_dealer_flip_and_finish(self, natural_bj=False):
+        p_total, p_soft = tinh_diem(self.player_hand)
+        p_score_str = format_score(p_total, p_soft)
+        d1_val, d1_soft = tinh_diem([self.dealer_hand[0]])
 
+        # Bước 1: Hiệu ứng lật lá bài úp thứ 2 của Nhà Cái (✨ 🃏)
+        f_reveal = self.build_custom_embed(
+            p_cards=self.player_hand,
+            p_states=["up"] * len(self.player_hand),
+            p_score_str=p_score_str,
+            d_cards=self.dealer_hand,
+            d_states=["up", "flip"],
+            d_score_str=f"{format_score(d1_val, d1_soft)} + ?",
+            status_text="🔄 *Nhà cái đang lật lá bài úp...*",
+            color=discord.Color.blurple(),
+            footer_text="Nhà cái đang mở bài..."
+        )
+        await safe_edit_msg(self.message, f_reveal, view=self)
+        await asyncio.sleep(0.7)
+
+        d_total, d_soft = tinh_diem(self.dealer_hand)
+
+        # Trường hợp Blackjack 2 lá đầu ván
+        if natural_bj:
+            self.finish_cleanup()
+            if p_total == 21 and d_total == 21:
+                update_balance(self.user.id, self.bet)
+                status = f"🤝 **CẢ HAI CÙNG BLACKJACK!** Hòa tiền, hoàn lại **{self.bet:,} 🪙**."
+                color = discord.Color.light_grey()
+            elif p_total == 21:
+                payout = self.bet * 2
+                update_balance(self.user.id, payout, win_delta=1)
+                status = f"🎉 **BLACKJACK!** Bạn thắng ngay lập tức và nhận **{payout:,} 🪙** (`+{self.bet:,} 🪙`)!"
+                color = discord.Color.green()
+            else:
+                update_balance(self.user.id, 0, loss_delta=1)
+                status = f"💀 **NHÀ CÁI CÓ BLACKJACK!** Bạn thua và mất **{self.bet:,} 🪙**."
+                color = discord.Color.red()
+
+            final_embed = self.build_custom_embed(
+                p_cards=self.player_hand,
+                p_states=["up"] * len(self.player_hand),
+                p_score_str=p_score_str,
+                d_cards=self.dealer_hand,
+                d_states=["up", "up"],
+                d_score_str=format_score(d_total, d_soft),
+                status_text=status,
+                color=color
+            )
+            await safe_edit_msg(self.message, final_embed, view=None)
+            return
+
+        # Bước 2: Nhà cái rút từng lá nếu điểm < 17 (có animation lật từng lá)
         while d_total < 17:
+            # Hiện lá bài mới của nhà cái ở trạng thái lật (✨ 🃏)
+            prev_d_score = format_score(d_total, d_soft)
             self.dealer_hand.append(self.deck.pop())
-            d_total, _ = tinh_diem(self.dealer_hand)
+            d_states_flip = ["up"] * (len(self.dealer_hand) - 1) + ["flip"]
+
+            f_dealer_draw = self.build_custom_embed(
+                p_cards=self.player_hand,
+                p_states=["up"] * len(self.player_hand),
+                p_score_str=p_score_str,
+                d_cards=self.dealer_hand,
+                d_states=d_states_flip,
+                d_score_str=f"{prev_d_score} + ?",
+                status_text="🎴 *Nhà cái chưa đủ 17 điểm, đang rút thêm bài...*",
+                color=discord.Color.blurple(),
+                footer_text="Nhà cái đang rút bài..."
+            )
+            await safe_edit_msg(self.message, f_dealer_draw, view=self)
+            await asyncio.sleep(0.7)
+
+            d_total, d_soft = tinh_diem(self.dealer_hand)
+
+        # Bước 3: Chốt kết quả cuối cùng
+        self.finish_cleanup()
+        d_score_str = format_score(d_total, d_soft)
 
         if d_total > 21:
             payout = self.bet * 2
             update_balance(self.user.id, payout, win_delta=1)
-            return self.build_embed(
-                state="ended",
-                status_text=f"🎉 **NHÀ CÁI QUẮC ({d_total} điểm)!** Bạn thắng **{payout:,} 🪙** (`+{self.bet:,} 🪙`)!",
-                color=discord.Color.green()
-            )
+            status = f"🎉 **NHÀ CÁI QUẮC ({d_total} điểm)!** Bạn thắng **{payout:,} 🪙** (`+{self.bet:,} 🪙`)!"
+            color = discord.Color.green()
         elif p_total > d_total:
             payout = self.bet * 2
             update_balance(self.user.id, payout, win_delta=1)
-            return self.build_embed(
-                state="ended",
-                status_text=f"🏆 **BẠN THẮNG ({p_total} vs {d_total})!** Nhận được **{payout:,} 🪙** (`+{self.bet:,} 🪙`)!",
-                color=discord.Color.green()
-            )
+            status = f"🏆 **BẠN THẮNG ({p_total} vs {d_total})!** Nhận được **{payout:,} 🪙** (`+{self.bet:,} 🪙`)!"
+            color = discord.Color.green()
         elif p_total < d_total:
             update_balance(self.user.id, 0, loss_delta=1)
-            return self.build_embed(
-                state="ended",
-                status_text=f"💀 **BẠN THUA ({p_total} vs {d_total})!** Mất **{self.bet:,} 🪙**.",
-                color=discord.Color.red()
-            )
+            status = f"💀 **BẠN THUA ({p_total} vs {d_total})!** Mất **{self.bet:,} 🪙**."
+            color = discord.Color.red()
         else:
             update_balance(self.user.id, self.bet)
-            return self.build_embed(
-                state="ended",
-                status_text=f"🤝 **HÒA ({p_total} vs {d_total})!** Hoàn lại **{self.bet:,} 🪙**.",
-                color=discord.Color.light_grey()
-            )
+            status = f"🤝 **HÒA ({p_total} vs {d_total})!** Hoàn lại **{self.bet:,} 🪙**."
+            color = discord.Color.light_grey()
+
+        final_embed = self.build_custom_embed(
+            p_cards=self.player_hand,
+            p_states=["up"] * len(self.player_hand),
+            p_score_str=p_score_str,
+            d_cards=self.dealer_hand,
+            d_states=["up"] * len(self.dealer_hand),
+            d_score_str=d_score_str,
+            status_text=status,
+            color=color
+        )
+        await safe_edit_msg(self.message, final_embed, view=None)
 
     @discord.ui.button(label="👊 Rút bài (Hit)", style=discord.ButtonStyle.primary)
     async def btn_hit(self, interaction: discord.Interaction, button: discord.ui.Button):
         if interaction.user.id != self.user.id:
             await interaction.response.send_message("❌ Đây không phải bàn chơi của bạn!", ephemeral=True, delete_after=3.0)
             return
+        if self.animating or self.finished:
+            await interaction.response.defer()
+            return
 
         await interaction.response.defer()
-        embed = await self.do_hit()
-        if embed:
-            await interaction.edit_original_response(embed=embed, view=None if self.finished else self)
+        await self.do_hit()
 
     @discord.ui.button(label="🛑 Dằn bài (Stand)", style=discord.ButtonStyle.secondary)
     async def btn_stand(self, interaction: discord.Interaction, button: discord.ui.Button):
         if interaction.user.id != self.user.id:
             await interaction.response.send_message("❌ Đây không phải bàn chơi của bạn!", ephemeral=True, delete_after=3.0)
             return
+        if self.animating or self.finished:
+            await interaction.response.defer()
+            return
 
         await interaction.response.defer()
-        embed = await self.do_stand()
-        if embed:
-            await interaction.edit_original_response(embed=embed, view=None)
+        await self.do_stand()
 
     async def on_timeout(self):
         async with self.lock:
@@ -403,16 +593,19 @@ class BlackjackView(discord.ui.View):
                 return
             self.finish_cleanup()
             update_balance(self.user.id, 0, loss_delta=1)
-            if self.message:
-                try:
-                    embed = self.build_embed(
-                        state="ended",
-                        status_text=f"⌛ **HẾT THỜI GIAN!** Bạn bỏ bàn và mất **{self.bet:,} 🪙**.",
-                        color=discord.Color.dark_grey()
-                    )
-                    await self.message.edit(embed=embed, view=None)
-                except Exception:
-                    pass
+            p_total, p_soft = tinh_diem(self.player_hand)
+            d_total, d_soft = tinh_diem(self.dealer_hand)
+            embed = self.build_custom_embed(
+                p_cards=self.player_hand,
+                p_states=["up"] * len(self.player_hand),
+                p_score_str=format_score(p_total, p_soft),
+                d_cards=self.dealer_hand,
+                d_states=["up"] * len(self.dealer_hand),
+                d_score_str=format_score(d_total, d_soft),
+                status_text=f"⌛ **HẾT THỜI GIAN!** Bạn bỏ bàn và mất **{self.bet:,} 🪙**.",
+                color=discord.Color.dark_grey()
+            )
+            await safe_edit_msg(self.message, embed, view=None)
 
 
 user_active_views = {}
@@ -434,33 +627,21 @@ def setup_blackjack(bot):
         if DB_LOADED and DB_DIRTY:
             await backup_sqlite_to_cloud(bot)
 
+    # Hỗ trợ gõ trực tiếp "hit" / "h" hoặc "stand" / "s" trong kênh giống hệt OwO Bot
     @bot.listen("on_message")
     async def bj_chat_listener(message: discord.Message):
         if message.author.bot or not message.guild:
             return
 
         view = user_active_views.get(message.author.id)
-        if not view or view.finished or view.channel_id != message.channel.id:
+        if not view or view.finished or view.animating or view.channel_id != message.channel.id:
             return
 
         cmd = message.content.strip().lower()
         if cmd in ["hit", "h", "rut", "rút"]:
-            embed = await view.do_hit()
-            if embed and view.message:
-                try:
-                    await view.message.edit(embed=embed, view=None if view.finished else view)
-                except Exception:
-                    pass
-                if view.finished:
-                    user_active_views.pop(message.author.id, None)
+            await view.do_hit()
         elif cmd in ["stand", "s", "dan", "dằn"]:
-            embed = await view.do_stand()
-            if embed and view.message:
-                try:
-                    await view.message.edit(embed=embed, view=None)
-                except Exception:
-                    pass
-                user_active_views.pop(message.author.id, None)
+            await view.do_stand()
 
     async def start_blackjack_game(user: discord.User, channel_id: int, bet_str: str, send_func, is_ephemeral_err=False):
         if not DB_LOADED:
@@ -487,14 +668,25 @@ def setup_blackjack(bot):
         try:
             update_balance(user.id, -bet)
             view = BlackjackView(bot, user, bet, channel_id)
-            embed, instant_end = await view.check_initial_blackjack()
+            view.set_buttons_disabled(True)
 
-            if instant_end:
-                await send_func(embed=embed, view=None)
-            else:
-                user_active_views[user.id] = view
-                msg = await send_func(embed=embed, view=view)
-                view.message = msg
+            # Gửi khung hình mở đầu (2 lá úp) ngay lập tức rồi chạy animation lật bài
+            initial_embed = view.build_custom_embed(
+                p_cards=view.player_hand,
+                p_states=["down", "down"],
+                p_score_str="?",
+                d_cards=[view.dealer_hand[0]],
+                d_states=["down"],
+                d_score_str="?",
+                status_text="🎴 *Đang chuẩn bị bàn cược...*",
+                color=discord.Color.blurple(),
+                footer_text="Đang chia bài..."
+            )
+            user_active_views[user.id] = view
+            msg = await send_func(embed=initial_embed, view=view)
+            view.message = msg
+            await asyncio.sleep(0.45)
+            await view.play_deal_animation()
         except Exception as e:
             active_bj_games.discard(user.id)
             user_active_views.pop(user.id, None)
@@ -502,16 +694,13 @@ def setup_blackjack(bot):
 
     # 1. LỆNH CHƠI BLACKJACK (/blackjack và !bj)
     @bot.tree.command(name="blackjack", description="Chơi Blackjack (Xì Dách) kiểu OwO Bot")
-    @app_commands.describe(tien_cuoc="Số tiền cược (VD: 500, 10k, all)")
+    @app_commands.describe(tien_cuoc="Số tiền cược (VD: 500, 10k, half, all)")
     async def slash_blackjack(interaction: discord.Interaction, tien_cuoc: str):
         async def sender(content=None, *, embed=None, view=None, ephemeral=False):
             if ephemeral:
                 await interaction.response.send_message(content=content, embed=embed, ephemeral=True)
                 return None
-            if view is None:
-                await interaction.response.send_message(content=content, embed=embed)
-            else:
-                await interaction.response.send_message(content=content, embed=embed, view=view)
+            await interaction.response.send_message(content=content, embed=embed, view=view)
             return await interaction.original_response()
 
         await start_blackjack_game(interaction.user, interaction.channel.id, tien_cuoc, sender, is_ephemeral_err=True)
