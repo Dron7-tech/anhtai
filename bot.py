@@ -12,8 +12,9 @@ import masoi_engine
 import nhatu
 import quanlybang
 import ticket  
-import pinggame # MODULE TÌM TRẬN GAME MỚI
-import trap     # MODULE KÊNH BẪY CHỐNG SPAM/HACK
+import pinggame  # MODULE TÌM TRẬN GAME MỚI
+import trap      # MODULE KÊNH BẪY CHỐNG SPAM/HACK
+import blackjack # MODULE BLACKJACK CHUẨN OWO
 
 intents = discord.Intents.default()
 intents.message_content = True
@@ -31,8 +32,9 @@ class AnhTaiBot(commands.AutoShardedBot):
         nhatu.setup_nhatu(self)
         quanlybang.setup_bang(self)
         ticket.setup_ticket(self) 
-        pinggame.setup_pinggame(self) # Bật Module Ping Game
-        trap.setup_trap(self)         # Bật Module Kênh Bẫy (Trap Channel)
+        pinggame.setup_pinggame(self)   # Bật Module Ping Game
+        trap.setup_trap(self)           # Bật Module Kênh Bẫy (Trap Channel)
+        blackjack.setup_blackjack(self) # Bật Module Blackjack chuẩn OwO
         
         # 2. Bắn toàn bộ Slash Commands lên máy chủ Discord
         await self.tree.sync()
@@ -265,9 +267,14 @@ async def slash_help(interaction: discord.Interaction):
     embed.description = "Dưới đây là danh sách các lệnh Slash (/) hiện có của hệ thống. Bạn chỉ cần gõ ký tự `/` và chọn lệnh tương ứng để sử dụng."
     
     embed.add_field(name="🎮 Tìm Trận Cùng Anh Em", value="`/pingvalorant` : Đăng bài tìm đồng đội Valorant", inline=False)
+    embed.add_field(
+        name="🎰 Sòng Bài Blackjack (OwO Style)",
+        value="`/blackjack` (hoặc `!bj`) : Chơi Blackjack đặt cược\n`/daily` : Điểm danh nhận xu hằng ngày\n`/cash` : Xem số dư ví tiền\n`/give` : Chuyển xu cho người khác\n`/top` : Bảng xếp hạng đại gia",
+        inline=False
+    )
     embed.add_field(name="🎲 Giải Trí & Tiện Ích", value="`/tungxu` : Tung đồng xu nhân phẩm (Sấp/Ngửa)\n`/chon` : Nhờ bot nhắm mắt chọn bừa 1 phương án\n`/chiabang` : Chia đội ngẫu nhiên (Ví dụ: 5v5, 2v2)", inline=False)
     embed.add_field(name="🎭 Trò Chơi (Boardgame)", value="`/taophongmasoi` : Khởi tạo sảnh chờ game Ma Sói\n`/taophongcoquay` : Khởi tạo sảnh chờ Cò Quay Nga", inline=False)
-    embed.add_field(name="⚖️️ Hệ Thống Nhà Tù (Admin)", value="`/jail` : Bắt giam thành viên phạm luật\n`/unjail` : Đặc xá, ân xá cho tù nhân\n`/kiemtratu` : Xem thông tin và thời gian án phạt", inline=False)
+    embed.add_field(name="⚖ Hệ Thống Nhà Tù (Admin)", value="`/jail` : Bắt giam thành viên phạm luật\n`/unjail` : Đặc xá, ân xá cho tù nhân\n`/kiemtratu` : Xem thông tin và thời gian án phạt", inline=False)
     embed.add_field(name="📊 Quản Lý Bảng (Admin)", value="`/taobang` : Tạo bảng duy trì điểm danh theo tháng\n`/copybang` : Chuyển dữ liệu điểm danh sang tháng mới", inline=False)
     embed.add_field(name="🎟️ Hệ Thống Ticket & Bảo Mật (Admin)", value="`/ticket_panel` : Gửi bảng điều khiển để member tạo Ticket\n`/trap_panel` : Gửi bảng cảnh báo bẫy chống spam/hack vào kênh Trap", inline=False)
     embed.add_field(name="⚙️ Hệ Thống", value="`/ver` : Kiểm tra phiên bản Bot\n`/credit` : Xem thông tin tác giả và cấu trúc Bot\n`/help` : Mở bảng hướng dẫn này", inline=False)
